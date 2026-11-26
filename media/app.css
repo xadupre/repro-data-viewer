@@ -1,0 +1,453 @@
+:root {
+  color-scheme: light dark;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  height: 42px;
+  flex: 0 0 42px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+}
+
+main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+#sidebar {
+  width: 280px;
+  min-width: 180px;
+  max-width: 600px;
+  flex: 0 0 auto;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.file-info {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+h2 {
+  margin: 0 0 10px;
+  font-size: 0.95em;
+  font-weight: 600;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.9em;
+}
+
+dt {
+  color: var(--vscode-descriptionForeground);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#sidebar > h2 {
+  margin-top: 14px;
+}
+
+#sheet-count,
+#dimensions {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.88em;
+}
+
+#sheets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sheet-button {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 2px;
+  text-align: left;
+  color: var(--vscode-foreground);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-button:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.sheet-button[aria-current="true"] {
+  color: var(--vscode-list-activeSelectionForeground);
+  background: var(--vscode-list-activeSelectionBackground);
+}
+
+.divider {
+  width: 5px;
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: var(--vscode-panel-border);
+  touch-action: none;
+}
+
+.divider:hover,
+.divider:focus-visible {
+  background: var(--vscode-focusBorder);
+  outline: none;
+}
+
+#sheet-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#sheet-heading {
+  height: 42px;
+  flex: 0 0 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#sheet-name,
+#dimensions {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#grid {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  user-select: none;
+}
+
+td.selected {
+  background: var(--vscode-editor-selectionBackground);
+  color: var(--vscode-editor-selectionForeground, inherit);
+}
+
+#selection {
+  margin-left: auto;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.88em;
+  font-family: var(--vscode-editor-font-family);
+}
+
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+th,
+td {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-right: 1px solid var(--vscode-panel-border);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(
+    --vscode-editorGroupHeader-tabsBackground,
+    var(--vscode-editor-background)
+  );
+  font-weight: 600;
+}
+
+th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  color: var(--vscode-descriptionForeground);
+  background: var(
+    --vscode-editorGroupHeader-tabsBackground,
+    var(--vscode-editor-background)
+  );
+  text-align: right;
+}
+
+thead th:first-child {
+  z-index: 3;
+}
+
+.spacer > td {
+  max-width: none;
+  padding: 0;
+  border: 0;
+}
+
+#error {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground);
+}
+
+#context-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 220px;
+  padding: 4px 0;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  color: var(--vscode-menu-foreground);
+  background: var(--vscode-menu-background);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
+
+#context-menu[hidden] {
+  display: none;
+}
+
+#context-menu button {
+  display: block;
+  width: 100%;
+  padding: 4px 16px;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+#context-menu button:hover,
+#context-menu button:focus {
+  outline: none;
+  color: var(--vscode-menu-selectionForeground);
+  background: var(--vscode-menu-selectionBackground);
+}
+
+th[data-row-header],
+th[data-col-header],
+th[data-all] {
+  cursor: pointer;
+}
+
+th[data-row-header].selected,
+th[data-col-header].selected {
+  color: var(--vscode-list-activeSelectionForeground);
+  background: var(--vscode-list-activeSelectionBackground);
+}
+
+#header-options {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.88em;
+}
+
+#header-options label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#grid.row-labels th:first-child {
+  text-align: left;
+  color: var(--vscode-foreground);
+}
+
+#context-menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid
+    var(--vscode-menu-separatorBackground, var(--vscode-panel-border));
+}
+
+#analysis {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+#analysis[hidden] {
+  display: none;
+}
+
+#analysis-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 320px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-editor-background);
+  box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+}
+
+#analysis-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#analysis-close {
+  border: 0;
+  color: var(--vscode-foreground);
+  background: transparent;
+  font-size: 1.4em;
+  cursor: pointer;
+}
+
+#analysis-content {
+  overflow: auto;
+  padding: 14px;
+}
+
+#analysis-content p {
+  margin: 0 0 8px;
+  color: var(--vscode-descriptionForeground);
+}
+
+#analysis-content .analysis-error {
+  color: var(--vscode-errorForeground);
+}
+
+.histograms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.histogram {
+  width: 380px;
+}
+
+.histogram h3 {
+  margin: 0 0 4px;
+  font-size: 1em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.histogram svg {
+  width: 100%;
+  height: auto;
+}
+
+.histogram .bar {
+  fill: var(--vscode-charts-blue, #3794ff);
+}
+
+.histogram .bar:hover {
+  fill: var(--vscode-charts-orange, #d18616);
+}
+
+.histogram .axis {
+  stroke: var(--vscode-panel-border);
+}
+
+.histogram text {
+  fill: var(--vscode-descriptionForeground);
+  font-size: 10px;
+}
+
+.correlation table {
+  table-layout: auto;
+  width: auto;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.correlation th,
+.correlation td {
+  min-width: 64px;
+  max-width: 160px;
+  text-align: center;
+}
+
+.correlation th {
+  position: static;
+}
+
+.correlation th:first-child {
+  width: auto;
+  min-width: 64px;
+  text-align: left;
+}
+
+.spacer-cell {
+  padding: 0;
+  border: 0;
+}
+
+td.loading {
+  background: var(--vscode-editor-inactiveSelectionBackground, transparent);
+  opacity: 0.4;
+}
+
+.sort-indicator {
+  margin-right: 4px;
+  color: var(--vscode-textLink-foreground);
+  font-size: 0.85em;
+}
+
+#context-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

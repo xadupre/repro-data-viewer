@@ -1,0 +1,98 @@
+{
+  "name": "reproducible-data-viewer",
+  "displayName": "Reproducible Data Viewer",
+  "description": "Open Excel workbooks and CSV files in VS Code with a virtualized sheet viewer.",
+  "version": "0.1.0",
+  "publisher": "xadupre",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xadupre/reproducible-data-viewer.git"
+  },
+  "engines": {
+    "vscode": "^1.96.0",
+    "node": ">=22"
+  },
+  "categories": [
+    "Visualization"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "excelSheetViewer.open",
+        "title": "Open in Reproducible Data Viewer"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "excelSheetViewer.open",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(xlsx|csv)$/i",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "excelSheetViewer.open",
+          "when": "false"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "excelSheetViewer.workbook",
+        "displayName": "Reproducible Data Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.xlsx"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "excelSheetViewer.csv",
+        "displayName": "Reproducible Data Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.csv"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "test": "npm run compile && node --test dist/test/*.test.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.96.0",
+    "@vscode/vsce": "^4.1.1",
+    "eslint": "^9.39.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.46.0"
+  },
+  "overrides": {
+    "uuid": "^11.1.1",
+    "@vscode/vsce": {
+      "minimatch": "^11.0.9"
+    }
+  }
+}

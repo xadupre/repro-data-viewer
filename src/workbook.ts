@@ -1,0 +1,257 @@
+import ExcelJS from "exceljs";
+
+export type CellValue = string | number | boolean | null;
+
+/** A worksheet loaded in memory as plain values, cheaper than ExcelJS cells. */
+export interface Table {
+  name: string;
+  rows: CellValue[][];
+  columnCount: number;
+}
+
+export interface SheetInfo {
+  name: string;
+  rows: number;
+  columns: number;
+  /** Values of the first row when it looks like column names. */
+  columnNames: string[] | null;
+  /** True when the first column looks like row names. */
+  rowLabels: boolean;
+}
+
+const maxLabelSampleRows = 1000;
+export const numberPattern =
+  /^\s*[-+]?(\d+([.,]\d*)?|[.,]\d+)([eE][-+]?\d+)?\s*%?\s*$/;
+
+export function cell(table: Table, row: number, column: number): CellValue {
+  return table.rows[row]?.[column] ?? null;
+}
+
+export function createTable(name: string, rows: CellValue[][]): Table {
+  let columnCount = 0;
+  for (const row of rows)
+    if (row.length > columnCount) columnCount = row.length;
+  return { name, rows, columnCount };
+}
+
+export function tablesFromWorkbook(workbook: ExcelJS.Workbook): Table[] {
+  return workbook.worksheets.map((sheet) => {
+    const columnCount = sheet.columnCount;
+    const rows: CellValue[][] = Array.from(
+      { length: sheet.rowCount },
+      () => [],
+    );
+    sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      const values: CellValue[] = [];
+      for (let column = 1; column <= columnCount; column++)
+        values.push(cellValue(row.getCell(column).value));
+      rows[rowNumber - 1] = values;
+    });
+    return { name: sheet.name, rows, columnCount };
+  });
+}
+
+export function getSheetInfo(tables: Table[]): SheetInfo[] {
+  return tables.map((table) => ({
+    name: table.name,
+    rows: table.rows.length,
+    columns: table.columnCount,
+    ...detectHeaders(table),
+  }));
+}
+
+function labelText(value: CellValue): string | null {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    numberPattern.test(value)
+  )
+    return null;
+  return value;
+}
+
+function isNumberLike(value: CellValue): boolean {
+  if (value === null || typeof value === "number") return true;
+  if (typeof value === "string")
+    return value.trim() === "" || numberPattern.test(value);
+  return false;
+}
+
+function allUnique(values: string[]): boolean {
+  return new Set(values.map((value) => value.trim())).size === values.length;
+}
+
+/** Guesses whether the first row holds column names and the first column holds row names. */
+export function detectHeaders(
+  table: Table,
+): Pick<SheetInfo, "columnNames" | "rowLabels"> {
+  const rows = table.rows.length;
+  const columns = table.columnCount;
+  const value = (row: number, column: number) => cell(table, row, column);
+  const corner = value(0, 0);
+  const cornerEmpty = corner === null || String(corner).trim() === "";
+
+  let columnNames: string[] | null = null;
+  if (rows >= 2 && columns >= 1) {
+    const names: string[] = [];
+    for (let column = cornerEmpty ? 1 : 0; column < columns; column++) {
+      const name = labelText(value(0, column));
+      if (name === null) break;
+      names.push(name);
+    }
+    const expected = columns - (cornerEmpty ? 1 : 0);
+    if (expected > 0 && names.length === expected && allUnique(names))
+      columnNames = cornerEmpty ? ["", ...names] : names;
+  }
+
+  let rowLabels = false;
+  const firstDataRow = columnNames ? 1 : 0;
+  const lastSampleRow = Math.min(rows, firstDataRow + maxLabelSampleRows);
+  if (columns >= 2 && lastSampleRow - firstDataRow >= 1) {
+    const labels: string[] = [];
+    let otherColumnsNumeric = true;
+    for (let row = firstDataRow; row < lastSampleRow; row++) {
+      const label = labelText(value(row, 0));
+      if (label === null) break;
+      labels.push(label);
+      for (let column = 1; otherColumnsNumeric && column < columns; column++)
+        otherColumnsNumeric = isNumberLike(value(row, column));
+    }
+    rowLabels =
+      labels.length === lastSampleRow - firstDataRow &&
+      allUnique(labels) &&
+      (columnNames ? cornerEmpty : otherColumnsNumeric);
+  }
+  return { columnNames, rowLabels };
+}
+
+export function columnLetter(index: number): string {
+  let value = index + 1;
+  let name = "";
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    value = Math.floor((value - 1) / 26);
+  }
+  return name;
+}
+
+export function toTabSeparated(rows: CellValue[][]): string {
+  return toDelimited(rows, "\t");
+}
+
+export function toCsv(rows: CellValue[][]): string {
+  return toDelimited(rows, ",") + "\r\n";
+}
+
+export function createRangeWorkbook(
+  sheetName: string,
+  rows: CellValue[][],
+): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet(sheetName).addRows(rows);
+  return workbook;
+}
+
+function toDelimited(rows: CellValue[][], delimiter: string): string {
+  return rows
+    .map((row) =>
+      row
+        .map((value) => {
+          const text = value === null ? "" : String(value);
+          return text.includes(delimiter) || /[\n\r"]/.test(text)
+            ? `"${text.replaceAll('"', '""')}"`
+            : text;
+        })
+        .join(delimiter),
+    )
+    .join(delimiter === "\t" ? "\n" : "\r\n");
+}
+
+function cellValue(value: ExcelJS.CellValue | null | undefined): CellValue {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value : String(value);
+  if (value instanceof Date) return value.toISOString();
+  if ("result" in value) return cellValue(value.result);
+  if ("text" in value) return value.text;
+  if ("richText" in value)
+    return value.richText.map((item) => item.text).join("");
+  if ("error" in value) return value.error;
+  return String(value);
+}
+
+const csvDelimiters = [",", ";", "\t", "|"];
+
+export function detectCsvDelimiter(text: string): string {
+  const counts = new Map(csvDelimiters.map((delimiter) => [delimiter, 0]));
+  let quoted = false;
+  for (const char of text) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && (char === "\n" || char === "\r")) break;
+    else if (!quoted && counts.has(char))
+      counts.set(char, (counts.get(char) ?? 0) + 1);
+  }
+  let best = ",";
+  for (const [delimiter, count] of counts)
+    if (count > (counts.get(best) ?? 0)) best = delimiter;
+  return best;
+}
+
+export function parseCsv(
+  text: string,
+  delimiter = detectCsvDelimiter(text),
+): CellValue[][] {
+  if (text.startsWith("\ufeff")) text = text.slice(1);
+  const rows: CellValue[][] = [];
+  let row: CellValue[] = [];
+  let field = "";
+  let quoted = false;
+  let fieldStarted = false;
+  const endField = () => {
+    row.push(field === "" ? null : field);
+    field = "";
+    fieldStarted = false;
+  };
+  const endRow = () => {
+    endField();
+    rows.push(row);
+    row = [];
+  };
+
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (char !== '"') field += char;
+      else if (text[index + 1] === '"') {
+        field += '"';
+        index++;
+      } else quoted = false;
+    } else if (char === '"' && field === "" && !fieldStarted) {
+      quoted = true;
+      fieldStarted = true;
+    } else if (char === delimiter) {
+      endField();
+    } else if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[index + 1] === "\n") index++;
+      endRow();
+    } else {
+      field += char;
+      fieldStarted = true;
+    }
+  }
+  if (quoted) throw new Error("CSV file has an unterminated quoted field.");
+  if (fieldStarted || field !== "" || row.length > 0) endRow();
+  return rows;
+}
+
+export function tableFromCsv(sheetName: string, text: string): Table {
+  const name =
+    sheetName
+      .replace(/[\\/?*[\]:]/g, "_")
+      .replace(/^'+|'+$/g, "")
+      .slice(0, 31)
+      .trim() || "CSV";
+  return createTable(name, parseCsv(text));
+}

@@ -1,0 +1,13 @@
+.git/**
+.vscode/**
+src/**
+test/**
+dist/test/**
+**/*.map
+tsconfig.json
+eslint.config.mjs
+package-lock.json
+.prettierignore
+.gitignore
+install.sh
+start.sh

@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import test from "node:test";
+import ExcelJS from "exceljs";
+import {
+  createRangeWorkbook,
+  createTable,
+  detectHeaders,
+  getSheetInfo,
+  parseCsv,
+  tableFromCsv,
+  tablesFromWorkbook,
+  toCsv,
+  toTabSeparated,
+} from "../src/workbook";
+
+test("exports a range to an Excel workbook that can be read back", async () => {
+  const exported = createRangeWorkbook("Sales", [
+    ["Product", "Units"],
+    ["Pen", 30],
+    [null, true],
+  ]);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await exported.xlsx.writeBuffer());
+  const tables = tablesFromWorkbook(workbook);
+
+  assert.deepEqual(getSheetInfo(tables), [
+    {
+      name: "Sales",
+      rows: 3,
+      columns: 2,
+      columnNames: ["Product", "Units"],
+      rowLabels: false,
+    },
+  ]);
+  assert.deepEqual(tables[0]!.rows, [
+    ["Product", "Units"],
+    ["Pen", 30],
+    [null, true],
+  ]);
+});
+
+test("formats values as tab-separated text and CSV", () => {
+  assert.equal(
+    toTabSeparated([
+      ["x\ty", 3],
+      ['say "hi"', null],
+    ]),
+    '"x\ty"\t3\n"say ""hi"""\t',
+  );
+  assert.equal(
+    toCsv([
+      ["a,b", 1],
+      [null, true],
+    ]),
+    '"a,b",1\r\n,true\r\n',
+  );
+});
+
+test("reads worksheets from an Excel workbook fixture", async () => {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(
+    path.join(__dirname, "../../test/fixtures/viewer-test.xlsx"),
+  );
+  const tables = tablesFromWorkbook(workbook);
+
+  assert.deepEqual(getSheetInfo(tables), [
+    {
+      name: "Sales",
+      rows: 3,
+      columns: 3,
+      columnNames: ["Product", "Units", "Revenue"],
+      rowLabels: false,
+    },
+    {
+      name: "Notes",
+      rows: 2,
+      columns: 1,
+      columnNames: ["Status"],
+      rowLabels: false,
+    },
+  ]);
+  assert.deepEqual(tables[0]!.rows, [
+    ["Product", "Units", "Revenue"],
+    ["Notebook", 12, 36.5],
+    ["Pen", 30, 15],
+  ]);
+});
+
+test("keeps row and column offsets for a sparse worksheet", () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet("Sparse").getCell("C3").value = "value";
+  workbook.addWorksheet("Empty");
+  const tables = tablesFromWorkbook(workbook);
+
+  assert.deepEqual(
+    getSheetInfo(tables).map(({ rows, columns }) => [rows, columns]),
+    [
+      [3, 3],
+      [0, 0],
+    ],
+  );
+  assert.deepEqual(tables[0]!.rows, [[], [], [null, null, "value"]]);
+});
+
+test("reads a CSV fixture as a single text-only table", () => {
+  const text = fs.readFileSync(
+    path.join(__dirname, "../../test/fixtures/viewer-test.csv"),
+    "utf8",
+  );
+  const table = tableFromCsv("viewer-test", text);
+
+  assert.deepEqual(getSheetInfo([table]), [
+    {
+      name: "viewer-test",
+      rows: 3,
+      columns: 3,
+      columnNames: ["id", "name", "comment"],
+      rowLabels: false,
+    },
+  ]);
+  assert.deepEqual(table.rows, [
+    ["id", "name", "comment"],
+    ["007", "Ada", 'multi\r\nline; "quoted"'],
+    ["2", "Lin", null],
+  ]);
+});
+
+test("parses CSV quoting, delimiters and line endings", () => {
+  assert.deepEqual(parseCsv('a,"b,c"\nd,\re\tf'), [
+    ["a", "b,c"],
+    ["d", null],
+    ["e\tf"],
+  ]);
+  assert.deepEqual(parseCsv("a\tb\n1\t2\n"), [
+    ["a", "b"],
+    ["1", "2"],
+  ]);
+  assert.deepEqual(parseCsv(""), []);
+  assert.throws(() => parseCsv('a,"b'), /unterminated/);
+});
+
+test("detects column names and row names", () => {
+  const both = createTable("Both", [
+    [null, "2023", "2024"],
+    ["Paris", 1, 2],
+    ["Lyon", 3, 4],
+  ]);
+
+  // "2023" is numeric text, so the first row is not detected as names.
+  assert.deepEqual(detectHeaders(both), {
+    columnNames: null,
+    rowLabels: false,
+  });
+  both.rows[0] = [null, "Y2023", "Y2024"];
+  assert.deepEqual(detectHeaders(both), {
+    columnNames: ["", "Y2023", "Y2024"],
+    rowLabels: true,
+  });
+  assert.deepEqual(
+    detectHeaders(
+      createTable("Labels", [
+        ["alpha", "1", 2.5],
+        ["beta", "3", null],
+      ]),
+    ),
+    { columnNames: null, rowLabels: true },
+  );
+  assert.deepEqual(
+    detectHeaders(
+      createTable("Numbers", [
+        [1, 2],
+        [3, 4],
+      ]),
+    ),
+    { columnNames: null, rowLabels: false },
+  );
+  assert.deepEqual(
+    detectHeaders(
+      createTable("Duplicates", [
+        ["a", "a"],
+        ["x", "y"],
+      ]),
+    ),
+    { columnNames: null, rowLabels: false },
+  );
+});
