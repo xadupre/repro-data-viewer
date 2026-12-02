@@ -31,8 +31,8 @@ default. CSV and JSON files keep opening in the text editor by default:
 right-click a `.xlsx`, `.csv` or `.json` file in the Explorer and select
 **Open in ReproDataViewer**. Choose a sheet from the left panel; drag the
 divider to resize the panels. The left panel shows the file name, size,
-last-modified date, and worksheet list. Worksheet cells are displayed as-is,
-without formatting; CSV values are kept as text, exactly as written.
+last-modified date, and worksheet list. Worksheet cells are initially displayed
+as-is; existing Excel cell formatting is not imported.
 
 When the first row contains distinct text values, they are used as column
 names; when the first column contains distinct text labels (for example with
@@ -54,6 +54,16 @@ Ctrl+C copies the selection as tab-separated values; Escape clears it.
 Right-click the selection to copy it or export it as a CSV file or an Excel
 workbook or a Markdown table. **Copy as Markdown** copies the selection, with
 its names, as a Markdown table.
+
+Right-click a column header or selected cells and use **Number format** to
+format every column in the selection, including non-adjacent columns. Choose
+General, a number of decimal places, scientific notation or percent (where
+`0.5` displays as `50%`). Formats apply to numeric values only; text, including
+CSV values, is unchanged. Formatting is local to each sheet or derived table
+while the viewer is open. It affects display only: sorting, calculations,
+copies and exports use the original values.
+
+![Illustration of the number-format menu applied to two selected columns](media/number-format-example.png)
 
 **Sort ascending/descending by selected columns** in the right-click menu sorts
 the rows of the sheet by the selected columns, in the order they were

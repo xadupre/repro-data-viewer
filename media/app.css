@@ -451,6 +451,27 @@ thead th:first-child {
   display: none;
 }
 
+#number-format-menu {
+  position: absolute;
+  min-width: 190px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  color: var(--vscode-menu-foreground);
+  background: var(--vscode-menu-background);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
+
+#number-format-menu[hidden] {
+  display: none;
+}
+
+#number-format-menu button[aria-checked="true"]::before {
+  content: "✓ ";
+}
+
 #context-menu button {
   display: block;
   width: 100%;
