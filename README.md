@@ -63,7 +63,7 @@ CSV values, is unchanged. Formatting is local to each sheet or derived table
 while the viewer is open. It affects display only: sorting, calculations,
 copies and exports use the original values.
 
-![Illustration of the number-format menu applied to two selected columns](media/number-format-example.svg)
+![Illustration of the number-format menu applied to two selected columns](media/number-format-example.png)
 
 **Sort ascending/descending by selected columns** in the right-click menu sorts
 the rows of the sheet by the selected columns, in the order they were
