@@ -1,13 +1,16 @@
-# Reproducible Data Viewer
+# ReproDataViewer
 
-A VS Code extension for opening Excel workbooks and CSV files in a simple
-worksheet viewer.
+A VS Code extension for opening Excel workbooks, CSV and JSON files in a
+simple worksheet viewer.
 It displays file metadata and sheet names, with resizable side-by-side panels
 and a grid virtualized in both rows and columns, so only the visible cells are
 rendered even for millions of rows.
 
-Supported formats: `.xlsx` and `.csv` (UTF-8; comma, semicolon, tab or pipe
-delimiter detected automatically).
+Supported formats: `.xlsx`, `.csv` (UTF-8; comma, semicolon, tab or pipe
+delimiter detected automatically) and `.json`. A JSON array of objects gives
+one row per object and one column per key; nested objects are flattened into
+dotted column names (`a.b`) and nested arrays are shown as JSON text. A JSON
+object whose values are all arrays gives one sheet per key.
 
 ## Install and run
 
@@ -20,10 +23,10 @@ Requires Node.js 22+, npm, and the VS Code Desktop `code` command.
 
 ## Use
 
-Open an Excel file in VS Code. The extension opens it in Reproducible Data Viewer by
-default. CSV files keep opening in the text editor by default: right-click a
-`.xlsx` or `.csv` file in the Explorer and select
-**Open in Reproducible Data Viewer**. Choose a sheet from the left panel; drag the
+Open an Excel file in VS Code. The extension opens it in ReproDataViewer by
+default. CSV and JSON files keep opening in the text editor by default:
+right-click a `.xlsx`, `.csv` or `.json` file in the Explorer and select
+**Open in ReproDataViewer**. Choose a sheet from the left panel; drag the
 divider to resize the panels. The left panel shows the file name, size,
 last-modified date, and worksheet list. Worksheet cells are displayed as-is,
 without formatting; CSV values are kept as text, exactly as written.
@@ -46,7 +49,8 @@ Several ranges must cover the same rows (they are combined as columns) or the
 same columns (combined as rows).
 Ctrl+C copies the selection as tab-separated values; Escape clears it.
 Right-click the selection to copy it or export it as a CSV file or an Excel
-workbook.
+workbook or a Markdown table. **Copy as Markdown** copies the selection, with
+its names, as a Markdown table.
 
 **Sort ascending/descending by selected columns** in the right-click menu sorts
 the rows of the sheet by the selected columns, in the order they were

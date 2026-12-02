@@ -14,9 +14,9 @@ npm run compile
 npm run package
 
 if command -v code > /dev/null 2>&1; then
-    code --install-extension "$ROOT/reproducible-data-viewer-0.1.0.vsix"
+    code --install-extension "$ROOT/reprodataviewer-0.1.0.vsix"
 else
     printf '%s\n' \
-        'Extension packaged as reproducible-data-viewer-0.1.0.vsix.' \
-        'Install it with: code --install-extension reproducible-data-viewer-0.1.0.vsix'
+        'Extension packaged as reprodataviewer-0.1.0.vsix.' \
+        'Install it with: code --install-extension reprodataviewer-0.1.0.vsix'
 fi

@@ -11,3 +11,4 @@ package-lock.json
 .gitignore
 install.sh
 start.sh
+.github/**

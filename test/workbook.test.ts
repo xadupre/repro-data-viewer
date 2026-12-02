@@ -10,8 +10,10 @@ import {
   getSheetInfo,
   parseCsv,
   tableFromCsv,
+  tablesFromJson,
   tablesFromWorkbook,
   toCsv,
+  toMarkdownTable,
   toTabSeparated,
 } from "../src/workbook";
 
@@ -56,6 +58,53 @@ test("formats values as tab-separated text and CSV", () => {
     ]),
     '"a,b",1\r\n,true\r\n',
   );
+});
+
+test("formats a selection as a Markdown table", () => {
+  assert.equal(
+    toMarkdownTable([
+      ["Name", "Value"],
+      ["A|B", 3],
+      ["line 1\nline 2", "<b> & *literal*"],
+    ]),
+    "| Name | Value |\n| --- | --- |\n| A\\|B | 3 |\n| line 1<br>line 2 | &lt;b&gt; &amp; \\*literal\\* |",
+  );
+  assert.equal(toMarkdownTable([]), "");
+});
+
+test("converts JSON records, arrays and objects of arrays to tables", () => {
+  const [records] = tablesFromJson(
+    "results",
+    JSON.stringify([
+      { model: "a", ttfs_ms: 57.4, options: { warmup: 1 }, samples: [1, 2] },
+      { model: "b", extra: true, options: { warmup: 2 } },
+    ]),
+  );
+  assert.equal(records!.name, "results");
+  assert.deepEqual(records!.rows, [
+    ["model", "ttfs_ms", "options.warmup", "samples", "extra"],
+    ["a", 57.4, 1, "[1,2]", null],
+    ["b", null, 2, null, true],
+  ]);
+  assert.deepEqual(getSheetInfo([records!])[0]!.columnNames, [
+    "model",
+    "ttfs_ms",
+    "options.warmup",
+    "samples",
+    "extra",
+  ]);
+
+  assert.deepEqual(
+    tablesFromJson("x", '{"runs": [[1, "a"]], "names": ["p", null]}').map(
+      ({ name, rows }) => [name, rows],
+    ),
+    [
+      ["runs", [[1, "a"]]],
+      ["names", [["value"], ["p"], [null]]],
+    ],
+  );
+  assert.deepEqual(tablesFromJson("one", '{"a": 1}')[0]!.rows, [["a"], [1]]);
+  assert.throws(() => tablesFromJson("bad", "{"), SyntaxError);
 });
 
 test("reads worksheets from an Excel workbook fixture", async () => {

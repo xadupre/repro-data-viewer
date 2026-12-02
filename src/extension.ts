@@ -11,16 +11,24 @@ import {
   createRangeWorkbook,
   getSheetInfo,
   tableFromCsv,
+  tablesFromJson,
   tablesFromWorkbook,
   toCsv,
+  toMarkdownTable,
   toTabSeparated,
 } from "./workbook";
 
 const viewType = "excelSheetViewer.workbook";
 const csvViewType = "excelSheetViewer.csv";
+const jsonViewType = "excelSheetViewer.json";
+const supportedExtensions = [".xlsx", ".csv", ".json"];
+
+function extension(uri: vscode.Uri): string {
+  return path.extname(uri.path).toLowerCase();
+}
 
 function isCsv(uri: vscode.Uri): boolean {
-  return path.extname(uri.path).toLowerCase() === ".csv";
+  return extension(uri) === ".csv";
 }
 
 class ExcelDocument implements vscode.CustomDocument {
@@ -48,9 +56,11 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       throw new Error("Only local files are supported.");
     const stat = await fs.stat(uri.fsPath);
     let tables: Table[];
+    const name = path.basename(uri.fsPath, path.extname(uri.fsPath));
     if (isCsv(uri)) {
-      const name = path.basename(uri.fsPath, path.extname(uri.fsPath));
       tables = [tableFromCsv(name, await fs.readFile(uri.fsPath, "utf8"))];
+    } else if (extension(uri) === ".json") {
+      tables = tablesFromJson(name, await fs.readFile(uri.fsPath, "utf8"));
     } else {
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.readFile(uri.fsPath);
@@ -156,7 +166,9 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               throw new Error("Missing selection.");
             if (message.type === "copy") {
               await vscode.env.clipboard.writeText(
-                toTabSeparated(view.values(selection)),
+                message.format === "md"
+                  ? toMarkdownTable(view.valuesWithHeaders(selection))
+                  : toTabSeparated(view.values(selection)),
               );
             } else if (message.type === "export") {
               await exportRange(
@@ -200,7 +212,7 @@ async function exportRange(
   rows: CellValue[][],
   format: unknown,
 ): Promise<void> {
-  if (format !== "csv" && format !== "xlsx")
+  if (format !== "csv" && format !== "xlsx" && format !== "md")
     throw new Error("Unsupported export format.");
   const source = document.uri.fsPath;
   const baseName = path.basename(source, path.extname(source));
@@ -212,7 +224,9 @@ async function exportRange(
     filters:
       format === "csv"
         ? { "CSV files": ["csv"] }
-        : { "Excel workbooks": ["xlsx"] },
+        : format === "xlsx"
+          ? { "Excel workbooks": ["xlsx"] }
+          : { "Markdown files": ["md"] },
     saveLabel: "Export",
   });
   if (!target) return;
@@ -221,9 +235,14 @@ async function exportRange(
       target,
       new TextEncoder().encode("\ufeff" + toCsv(rows)),
     );
-  } else {
+  } else if (format === "xlsx") {
     const buffer = await createRangeWorkbook(sheet, rows).xlsx.writeBuffer();
     await vscode.workspace.fs.writeFile(target, new Uint8Array(buffer));
+  } else {
+    await vscode.workspace.fs.writeFile(
+      target,
+      new TextEncoder().encode(toMarkdownTable(rows)),
+    );
   }
   void vscode.window.showInformationMessage(
     `Exported ${rows.length} rows to ${path.basename(target.fsPath)}.`,
@@ -243,10 +262,10 @@ function renderHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource};">
   <link rel="stylesheet" href="${webview.asWebviewUri(styleUri)}">
-  <title>Reproducible Data Viewer</title>
+  <title>ReproDataViewer</title>
 </head>
 <body>
-  <header><strong>Reproducible Data Viewer</strong><span id="filename">Loading workbook…</span></header>
+  <header><strong>ReproDataViewer</strong><span id="filename">Loading workbook…</span></header>
   <main>
     <aside id="sidebar" aria-label="Workbook information and worksheets">
       <section class="file-info">
@@ -271,8 +290,10 @@ function renderHtml(
   </main>
   <div id="context-menu" role="menu" hidden>
     <button type="button" role="menuitem" data-action="copy">Copy</button>
+    <button type="button" role="menuitem" data-action="copy-md">Copy as Markdown</button>
     <button type="button" role="menuitem" data-action="csv">Export selection as CSV…</button>
     <button type="button" role="menuitem" data-action="xlsx">Export selection as Excel…</button>
+    <button type="button" role="menuitem" data-action="md">Export selection as Markdown…</button>
     <hr>
     <button type="button" role="menuitem" data-action="sort-asc">Sort ascending by selected columns</button>
     <button type="button" role="menuitem" data-action="sort-desc">Sort descending by selected columns</button>
@@ -298,15 +319,16 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(viewType, provider, options),
     vscode.window.registerCustomEditorProvider(csvViewType, provider, options),
+    vscode.window.registerCustomEditorProvider(jsonViewType, provider, options),
     vscode.commands.registerCommand(
       "excelSheetViewer.open",
       async (uri?: vscode.Uri) => {
         if (
           !(uri instanceof vscode.Uri) ||
-          ![".xlsx", ".csv"].includes(path.extname(uri.path).toLowerCase())
+          !supportedExtensions.includes(extension(uri))
         ) {
           await vscode.window.showErrorMessage(
-            "Select an .xlsx or .csv file in the Explorer.",
+            "Select an .xlsx, .csv or .json file in the Explorer.",
           );
           return;
         }
@@ -314,7 +336,11 @@ export function activate(context: vscode.ExtensionContext): void {
           await vscode.commands.executeCommand(
             "vscode.openWith",
             uri,
-            isCsv(uri) ? csvViewType : viewType,
+            isCsv(uri)
+              ? csvViewType
+              : extension(uri) === ".json"
+                ? jsonViewType
+                : viewType,
           );
         } catch (error) {
           await vscode.window.showErrorMessage(

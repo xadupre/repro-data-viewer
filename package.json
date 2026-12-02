@@ -1,13 +1,13 @@
 {
-  "name": "reproducible-data-viewer",
-  "displayName": "Reproducible Data Viewer",
-  "description": "Open Excel workbooks and CSV files in VS Code with a virtualized sheet viewer.",
+  "name": "reprodataviewer",
+  "displayName": "ReproDataViewer",
+  "description": "Open Excel workbooks, CSV and JSON files in VS Code with a virtualized sheet viewer.",
   "version": "0.1.0",
   "publisher": "xadupre",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/xadupre/reproducible-data-viewer.git"
+    "url": "https://github.com/xadupre/repro-data-viewer.git"
   },
   "engines": {
     "vscode": "^1.96.0",
@@ -24,14 +24,14 @@
     "commands": [
       {
         "command": "excelSheetViewer.open",
-        "title": "Open in Reproducible Data Viewer"
+        "title": "Open in ReproDataViewer"
       }
     ],
     "menus": {
       "explorer/context": [
         {
           "command": "excelSheetViewer.open",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(xlsx|csv)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(xlsx|csv|json)$/i",
           "group": "navigation"
         }
       ],
@@ -45,7 +45,7 @@
     "customEditors": [
       {
         "viewType": "excelSheetViewer.workbook",
-        "displayName": "Reproducible Data Viewer",
+        "displayName": "ReproDataViewer",
         "selector": [
           {
             "filenamePattern": "*.xlsx"
@@ -55,10 +55,20 @@
       },
       {
         "viewType": "excelSheetViewer.csv",
-        "displayName": "Reproducible Data Viewer",
+        "displayName": "ReproDataViewer",
         "selector": [
           {
             "filenamePattern": "*.csv"
+          }
+        ],
+        "priority": "option"
+      },
+      {
+        "viewType": "excelSheetViewer.json",
+        "displayName": "ReproDataViewer",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
           }
         ],
         "priority": "option"
