@@ -46,7 +46,8 @@ Several ranges must cover the same rows (they are combined as columns) or the
 same columns (combined as rows).
 Ctrl+C copies the selection as tab-separated values; Escape clears it.
 Right-click the selection to copy it or export it as a CSV file or an Excel
-workbook or a Markdown table.
+workbook or a Markdown table. **Copy as Markdown** copies the selection, with
+its names, as a Markdown table.
 
 **Sort ascending/descending by selected columns** in the right-click menu sorts
 the rows of the sheet by the selected columns, in the order they were

@@ -157,7 +157,9 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               throw new Error("Missing selection.");
             if (message.type === "copy") {
               await vscode.env.clipboard.writeText(
-                toTabSeparated(view.values(selection)),
+                message.format === "md"
+                  ? toMarkdownTable(view.valuesWithHeaders(selection))
+                  : toTabSeparated(view.values(selection)),
               );
             } else if (message.type === "export") {
               await exportRange(
@@ -279,6 +281,7 @@ function renderHtml(
   </main>
   <div id="context-menu" role="menu" hidden>
     <button type="button" role="menuitem" data-action="copy">Copy</button>
+    <button type="button" role="menuitem" data-action="copy-md">Copy as Markdown</button>
     <button type="button" role="menuitem" data-action="csv">Export selection as CSV…</button>
     <button type="button" role="menuitem" data-action="xlsx">Export selection as Excel…</button>
     <button type="button" role="menuitem" data-action="md">Export selection as Markdown…</button>

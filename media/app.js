@@ -842,6 +842,8 @@
       if (!button || !view) return;
       const action = button.dataset.action;
       if (action === "copy") sendSelection({ type: "copy" });
+      else if (action === "copy-md")
+        sendSelection({ type: "copy", format: "md" });
       else if (action === "sort-asc") sortBySelection(false);
       else if (action === "sort-desc") sortBySelection(true);
       else if (action === "sort-clear")
