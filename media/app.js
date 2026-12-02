@@ -19,6 +19,9 @@
   const error = document.getElementById("error");
   const selectionLabel = document.getElementById("selection");
   const contextMenu = document.getElementById("context-menu");
+  const formatMenu = document.getElementById("number-format-menu");
+  const formatButton = document.getElementById("number-format-button");
+  const columnFormats = window.numberFormatting.createColumnFormats();
   let contextTable;
   let contextCell;
   let contextReturnTarget = grid;
@@ -274,7 +277,11 @@
         if (isSelected(row, column)) cell.classList.add("selected");
         const value = values ? values[column - block.startColumn] : undefined;
         if (value === undefined) cell.classList.add("loading");
-        else if (value !== null) cell.textContent = String(value);
+        else if (value !== null)
+          cell.textContent = window.numberFormatting.formatCell(
+            value,
+            columnFormats.get(view, column),
+          );
         tr.append(cell);
       }
       tr.append(spacerCell("td"));
@@ -301,6 +308,7 @@
     tables = message.tables;
     if (message.navigation !== undefined && message.navigation !== navigation)
       return;
+    columnFormats.retain(tables);
     processing.receiveView(message);
     if (message.sheet !== selectedSheet) return;
     if (
@@ -451,6 +459,7 @@
 
   function updateTables(entries) {
     tables = entries;
+    columnFormats.retain(entries);
     if (
       tables.some(
         (entry) =>
@@ -942,10 +951,56 @@
 
   function hideContextMenu() {
     contextMenu.hidden = true;
+    closeFormatMenu();
+  }
+
+  function closeFormatMenu() {
+    formatMenu.hidden = true;
+    formatButton.setAttribute("aria-expanded", "false");
+  }
+
+  function openFormatMenu(focus) {
+    formatMenu.hidden = false;
+    formatButton.setAttribute("aria-expanded", "true");
+    const parent = contextMenu.getBoundingClientRect();
+    const submenu = formatMenu.getBoundingClientRect();
+    const left =
+      parent.right + submenu.width <= window.innerWidth
+        ? parent.width
+        : -submenu.width;
+    formatMenu.style.left = `${Math.max(-parent.left, left)}px`;
+    formatMenu.style.top = `${Math.max(0, Math.min(formatButton.offsetTop, window.innerHeight - parent.top - submenu.height))}px`;
+    if (focus) formatMenu.querySelector("button")?.focus();
+  }
+
+  function updateFormatMenu() {
+    const columns = selectedColumns();
+    formatMenu.querySelectorAll("button[data-format]").forEach((button) => {
+      button.setAttribute(
+        "aria-checked",
+        String(
+          columns.length > 0 &&
+            columns.every(
+              (column) =>
+                columnFormats.get(view, column) === button.dataset.format,
+            ),
+        ),
+      );
+    });
+  }
+
+  function selectedColumns() {
+    return expandIntervals(
+      ranges.map((range) => {
+        const box = bounds(range);
+        return [box.startColumn, box.endColumn];
+      }),
+    );
   }
 
   function setupContextMenu() {
     const showMenu = (event, entry, returnTarget) => {
+      closeFormatMenu();
       contextTable = entry;
       contextReturnTarget = returnTarget;
       for (const item of contextMenu.children)
@@ -992,6 +1047,7 @@
       if (ranges.length === 0) return;
       contextMenu.querySelector('[data-action="sort-clear"]').disabled =
         !view || view.sort.length === 0;
+      updateFormatMenu();
       showMenu(event, undefined, grid);
     });
     contextMenu.addEventListener("click", (event) => {
@@ -999,6 +1055,10 @@
         event.target instanceof Element
           ? event.target.closest("button[data-action]")
           : null;
+      if (button === formatButton) {
+        openFormatMenu(true);
+        return;
+      }
       hideContextMenu();
       contextReturnTarget.focus();
       if (button?.dataset.action === "remove-table" && contextTable) {
@@ -1007,7 +1067,10 @@
       }
       if (!button || !view) return;
       const action = button.dataset.action;
-      if (action === "edit-cell" && contextCell)
+      if (action === "number-format") {
+        columnFormats.set(view, selectedColumns(), button.dataset.format);
+        scheduleRender();
+      } else if (action === "edit-cell" && contextCell)
         vscode.postMessage({ type: "cell-edit", ...contextCell });
       else if (action === "copy") sendSelection({ type: "copy" });
       else if (action === "copy-md")
@@ -1027,17 +1090,45 @@
     });
     contextMenu.addEventListener("keydown", (event) => {
       const items = [
-        ...contextMenu.querySelectorAll("button:not(:disabled):not([hidden])"),
+        ...contextMenu.querySelectorAll(
+          formatMenu.hidden
+            ? ":scope > button:not(:disabled):not([hidden]), :scope > [data-action='format-menu']:not([hidden]) > button"
+            : "#number-format-menu button",
+        ),
       ];
       const index = items.indexOf(document.activeElement);
       if (event.key === "Escape") {
-        hideContextMenu();
-        contextReturnTarget.focus();
+        if (!formatMenu.hidden) {
+          closeFormatMenu();
+          formatButton.focus();
+        } else {
+          hideContextMenu();
+          contextReturnTarget.focus();
+        }
+      } else if (
+        event.key === "ArrowRight" &&
+        document.activeElement === formatButton
+      ) {
+        event.preventDefault();
+        openFormatMenu(true);
+      } else if (event.key === "ArrowLeft" && !formatMenu.hidden) {
+        event.preventDefault();
+        closeFormatMenu();
+        formatButton.focus();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
         items[(index + step + items.length) % items.length].focus();
       }
+    });
+    formatButton.addEventListener("mouseenter", () => openFormatMenu(false));
+    contextMenu.addEventListener("mouseover", (event) => {
+      if (
+        event.target instanceof Element &&
+        !formatMenu.contains(event.target) &&
+        event.target !== formatButton
+      )
+        closeFormatMenu();
     });
     document.addEventListener("mousedown", (event) => {
       if (!contextMenu.contains(event.target)) hideContextMenu();

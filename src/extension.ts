@@ -91,6 +91,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       vscode.Uri.joinPath(media, "app.js"),
       vscode.Uri.joinPath(media, "app.css"),
       vscode.Uri.joinPath(media, "processing.js"),
+      vscode.Uri.joinPath(media, "number-format.js"),
     );
 
     const views = new Map<string, SheetView>();
@@ -493,6 +494,7 @@ function renderHtml(
   scriptUri: vscode.Uri,
   styleUri: vscode.Uri,
   processingUri: vscode.Uri,
+  numberFormatUri: vscode.Uri,
 ): string {
   const nonce = randomBytes(18).toString("base64");
   return `<!doctype html>
@@ -567,6 +569,17 @@ function renderHtml(
     <button type="button" role="menuitem" data-action="xlsx">Export selection as Excel…</button>
     <button type="button" role="menuitem" data-action="md">Export selection as Markdown…</button>
     <hr>
+    <div data-action="format-menu">
+      <button type="button" id="number-format-button" role="menuitem" data-action="format-menu" aria-haspopup="menu" aria-expanded="false">Number format ▸</button>
+      <div id="number-format-menu" role="menu" aria-label="Number format" hidden>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="general">General</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="integer">Number (0 decimals)</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="decimal2">Number (2 decimals)</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="decimal4">Number (4 decimals)</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="scientific">Scientific (2 decimals)</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-action="number-format" data-format="percent">Percent (2 decimals)</button>
+      </div>
+    </div>
     <button type="button" role="menuitem" data-action="sort-asc">Sort ascending by selected columns</button>
     <button type="button" role="menuitem" data-action="sort-desc">Sort descending by selected columns</button>
     <button type="button" role="menuitem" data-action="sort-clear">Clear sort</button>
@@ -581,6 +594,7 @@ function renderHtml(
     </div>
   </div>
   <script nonce="${nonce}" src="${webview.asWebviewUri(processingUri)}"></script>
+  <script nonce="${nonce}" src="${webview.asWebviewUri(numberFormatUri)}"></script>
   <script nonce="${nonce}" src="${webview.asWebviewUri(scriptUri)}"></script>
 </body>
 </html>`;
