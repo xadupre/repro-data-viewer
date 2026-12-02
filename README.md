@@ -19,7 +19,8 @@ and install it in VS Code. Alternatively, run `./start.sh [file-or-workspace]`
 to launch a VS Code Extension Development Host. The optional argument can be
 an Excel file to open immediately.
 
-Requires Node.js 22+, npm, and the VS Code Desktop `code` command.
+Requires Node.js 22.13+ in the 22.x series or Node.js 24+, npm, and the VS Code
+Desktop `code` command.
 
 ## Use
 
