@@ -1,13 +1,13 @@
 {
-  "name": "reproducible-data-viewer",
-  "displayName": "Reproducible Data Viewer",
+  "name": "reprodataviewer",
+  "displayName": "ReproDataViewer",
   "description": "Open Excel workbooks and CSV files in VS Code with a virtualized sheet viewer.",
   "version": "0.1.0",
   "publisher": "xadupre",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/xadupre/reproducible-data-viewer.git"
+    "url": "https://github.com/xadupre/repro-data-viewer.git"
   },
   "engines": {
     "vscode": "^1.96.0",
@@ -24,7 +24,7 @@
     "commands": [
       {
         "command": "excelSheetViewer.open",
-        "title": "Open in Reproducible Data Viewer"
+        "title": "Open in ReproDataViewer"
       }
     ],
     "menus": {
@@ -45,7 +45,7 @@
     "customEditors": [
       {
         "viewType": "excelSheetViewer.workbook",
-        "displayName": "Reproducible Data Viewer",
+        "displayName": "ReproDataViewer",
         "selector": [
           {
             "filenamePattern": "*.xlsx"
@@ -55,7 +55,7 @@
       },
       {
         "viewType": "excelSheetViewer.csv",
-        "displayName": "Reproducible Data Viewer",
+        "displayName": "ReproDataViewer",
         "selector": [
           {
             "filenamePattern": "*.csv"

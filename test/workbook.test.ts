@@ -12,6 +12,7 @@ import {
   tableFromCsv,
   tablesFromWorkbook,
   toCsv,
+  toMarkdownTable,
   toTabSeparated,
 } from "../src/workbook";
 
@@ -56,6 +57,18 @@ test("formats values as tab-separated text and CSV", () => {
     ]),
     '"a,b",1\r\n,true\r\n',
   );
+});
+
+test("formats a selection as a Markdown table", () => {
+  assert.equal(
+    toMarkdownTable([
+      ["Name", "Value"],
+      ["A|B", 3],
+      ["line 1\nline 2", "<b> & *literal*"],
+    ]),
+    "| Name | Value |\n| --- | --- |\n| A\\|B | 3 |\n| line 1<br>line 2 | &lt;b&gt; &amp; \\*literal\\* |",
+  );
+  assert.equal(toMarkdownTable([]), "");
 });
 
 test("reads worksheets from an Excel workbook fixture", async () => {

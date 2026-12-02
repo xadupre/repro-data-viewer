@@ -13,6 +13,7 @@ import {
   tableFromCsv,
   tablesFromWorkbook,
   toCsv,
+  toMarkdownTable,
   toTabSeparated,
 } from "./workbook";
 
@@ -200,7 +201,7 @@ async function exportRange(
   rows: CellValue[][],
   format: unknown,
 ): Promise<void> {
-  if (format !== "csv" && format !== "xlsx")
+  if (format !== "csv" && format !== "xlsx" && format !== "md")
     throw new Error("Unsupported export format.");
   const source = document.uri.fsPath;
   const baseName = path.basename(source, path.extname(source));
@@ -212,7 +213,9 @@ async function exportRange(
     filters:
       format === "csv"
         ? { "CSV files": ["csv"] }
-        : { "Excel workbooks": ["xlsx"] },
+        : format === "xlsx"
+          ? { "Excel workbooks": ["xlsx"] }
+          : { "Markdown files": ["md"] },
     saveLabel: "Export",
   });
   if (!target) return;
@@ -221,9 +224,14 @@ async function exportRange(
       target,
       new TextEncoder().encode("\ufeff" + toCsv(rows)),
     );
-  } else {
+  } else if (format === "xlsx") {
     const buffer = await createRangeWorkbook(sheet, rows).xlsx.writeBuffer();
     await vscode.workspace.fs.writeFile(target, new Uint8Array(buffer));
+  } else {
+    await vscode.workspace.fs.writeFile(
+      target,
+      new TextEncoder().encode(toMarkdownTable(rows)),
+    );
   }
   void vscode.window.showInformationMessage(
     `Exported ${rows.length} rows to ${path.basename(target.fsPath)}.`,
@@ -243,10 +251,10 @@ function renderHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource};">
   <link rel="stylesheet" href="${webview.asWebviewUri(styleUri)}">
-  <title>Reproducible Data Viewer</title>
+  <title>ReproDataViewer</title>
 </head>
 <body>
-  <header><strong>Reproducible Data Viewer</strong><span id="filename">Loading workbook…</span></header>
+  <header><strong>ReproDataViewer</strong><span id="filename">Loading workbook…</span></header>
   <main>
     <aside id="sidebar" aria-label="Workbook information and worksheets">
       <section class="file-info">
@@ -273,6 +281,7 @@ function renderHtml(
     <button type="button" role="menuitem" data-action="copy">Copy</button>
     <button type="button" role="menuitem" data-action="csv">Export selection as CSV…</button>
     <button type="button" role="menuitem" data-action="xlsx">Export selection as Excel…</button>
+    <button type="button" role="menuitem" data-action="md">Export selection as Markdown…</button>
     <hr>
     <button type="button" role="menuitem" data-action="sort-asc">Sort ascending by selected columns</button>
     <button type="button" role="menuitem" data-action="sort-desc">Sort descending by selected columns</button>

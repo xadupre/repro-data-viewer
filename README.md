@@ -1,4 +1,4 @@
-# Reproducible Data Viewer
+# ReproDataViewer
 
 A VS Code extension for opening Excel workbooks and CSV files in a simple
 worksheet viewer.
@@ -20,10 +20,10 @@ Requires Node.js 22+, npm, and the VS Code Desktop `code` command.
 
 ## Use
 
-Open an Excel file in VS Code. The extension opens it in Reproducible Data Viewer by
+Open an Excel file in VS Code. The extension opens it in ReproDataViewer by
 default. CSV files keep opening in the text editor by default: right-click a
 `.xlsx` or `.csv` file in the Explorer and select
-**Open in Reproducible Data Viewer**. Choose a sheet from the left panel; drag the
+**Open in ReproDataViewer**. Choose a sheet from the left panel; drag the
 divider to resize the panels. The left panel shows the file name, size,
 last-modified date, and worksheet list. Worksheet cells are displayed as-is,
 without formatting; CSV values are kept as text, exactly as written.
@@ -46,7 +46,7 @@ Several ranges must cover the same rows (they are combined as columns) or the
 same columns (combined as rows).
 Ctrl+C copies the selection as tab-separated values; Escape clears it.
 Right-click the selection to copy it or export it as a CSV file or an Excel
-workbook.
+workbook or a Markdown table.
 
 **Sort ascending/descending by selected columns** in the right-click menu sorts
 the rows of the sheet by the selected columns, in the order they were

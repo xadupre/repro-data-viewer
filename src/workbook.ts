@@ -144,6 +144,21 @@ export function toCsv(rows: CellValue[][]): string {
   return toDelimited(rows, ",") + "\r\n";
 }
 
+export function toMarkdownTable(rows: CellValue[][]): string {
+  const columnCount = Math.max(0, ...rows.map((row) => row.length));
+  if (columnCount === 0) return "";
+  const formatRow = (row: CellValue[]) =>
+    `| ${Array.from({ length: columnCount }, (_, column) =>
+      markdownCell(row[column]),
+    ).join(" | ")} |`;
+  const separator = `| ${Array.from({ length: columnCount }, () => "---").join(" | ")} |`;
+  return [
+    formatRow(rows[0] ?? []),
+    separator,
+    ...rows.slice(1).map(formatRow),
+  ].join("\n");
+}
+
 export function createRangeWorkbook(
   sheetName: string,
   rows: CellValue[][],
@@ -166,6 +181,17 @@ function toDelimited(rows: CellValue[][], delimiter: string): string {
         .join(delimiter),
     )
     .join(delimiter === "\t" ? "\n" : "\r\n");
+}
+
+function markdownCell(value: CellValue | undefined): string {
+  return String(value ?? "")
+    .replace(/([\\`*_{}()#+.!|])/g, "\\$1")
+    .replaceAll("[", "\\[")
+    .replaceAll("]", "\\]")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replace(/\r\n?|\n/g, "<br>");
 }
 
 function cellValue(value: ExcelJS.CellValue | null | undefined): CellValue {
