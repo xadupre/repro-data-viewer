@@ -93,6 +93,103 @@ dd {
   gap: 2px;
 }
 
+#processing {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+.processing-hint,
+#pipeline-status {
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+#pipeline-controls,
+#pipeline-visual {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.pipeline-step {
+  margin: 10px 0;
+  padding: 8px;
+  min-width: 0;
+  border: 1px solid var(--vscode-panel-border);
+}
+
+.pipeline-step legend {
+  font-weight: 600;
+}
+
+#processing label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  font-size: 0.9em;
+}
+
+.processing-field:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#processing input:not([type="checkbox"]),
+#processing select,
+#processing textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 4px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+}
+
+#processing textarea {
+  resize: vertical;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.85em;
+}
+
+#processing button {
+  padding: 4px 6px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+#processing button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#processing :is(button, input, select, textarea):focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.processing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+#pipeline-json-details {
+  margin: 10px 0;
+}
+
+#pipeline-error {
+  color: var(--vscode-errorForeground);
+  overflow-wrap: anywhere;
+}
+
 .sheet-button {
   width: 100%;
   padding: 6px 8px;

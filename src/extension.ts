@@ -4,11 +4,14 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import ExcelJS from "exceljs";
 import { computeCorrelation, computeHistograms } from "./analysis";
+import { parsePipeline, runPipeline } from "./pipeline";
+import { PipelineStore } from "./pipeline-store";
 import { Selection, SheetView, SortKey } from "./view";
 import {
   CellValue,
   Table,
   createRangeWorkbook,
+  detectHeaders,
   getSheetInfo,
   tableFromCsv,
   tablesFromJson,
@@ -49,7 +52,10 @@ class ExcelDocument implements vscode.CustomDocument {
 }
 
 class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDocument> {
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly pipelines: PipelineStore,
+  ) {}
 
   async openCustomDocument(uri: vscode.Uri): Promise<ExcelDocument> {
     if (uri.scheme !== "file")
@@ -82,16 +88,32 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       panel.webview,
       vscode.Uri.joinPath(media, "app.js"),
       vscode.Uri.joinPath(media, "app.css"),
+      vscode.Uri.joinPath(media, "processing.js"),
     );
 
     const views = new Map<string, SheetView>();
+    const restoreErrors = new Map<string, string>();
     const getView = (sheet: unknown): SheetView => {
       if (typeof sheet !== "string") throw new Error("Missing sheet.");
       let view = views.get(sheet);
       if (!view) {
         const table = document.tables.find((item) => item.name === sheet);
         if (!table) throw new Error(`Sheet ${sheet} does not exist.`);
-        view = new SheetView(table);
+        const headers = detectHeaders(table);
+        view = new SheetView(table, {
+          columnNames: headers.columnNames !== null,
+          rowLabels: headers.rowLabels,
+        });
+        try {
+          const saved = this.pipelines.load(document.uri.toString(), sheet);
+          if (saved) view.setPipeline(saved);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          restoreErrors.set(
+            sheet,
+            `Saved processing was not applied: ${error.message}`,
+          );
+        }
         views.set(sheet, view);
       }
       return view;
@@ -108,100 +130,204 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         titles: view.titles(),
         corner: view.corner(),
         sort: view.displaySort(),
+        pipeline: view.processing(),
+        processingTables: view.tableNames(),
+        activeTable: view.selectedTable(),
+        filtered: view.isFiltered(),
+        pivoted: view.isPivoted(),
+        pivotPreviews: view.pivotPreviews(),
+        sourceColumns: view.sourceTitles(),
+        pipelineError: restoreErrors.get(sheet),
       });
 
-    panel.webview.onDidReceiveMessage(async (raw: unknown) => {
-      if (!raw || typeof raw !== "object" || !("type" in raw)) return;
-      const message = raw as Record<string, unknown>;
+    const applyPipeline = async (sheet: unknown, input: unknown) => {
+      if (typeof sheet !== "string") throw new Error("Missing sheet.");
+      const view = getView(sheet);
+      view.setPipeline(input);
+      restoreErrors.delete(sheet);
+      await postView(sheet, view);
       try {
-        switch (message.type) {
-          case "ready":
-            await panel.webview.postMessage({
-              type: "workbook",
-              name: path.basename(document.uri.fsPath),
-              modifiedAt: document.modifiedAt,
-              size: document.size,
-              sheets: getSheetInfo(document.tables),
-            });
-            break;
-          case "view": {
-            const view = getView(message.sheet);
-            view.configure({
-              columnNames: message.columnNames === true,
-              rowLabels: message.rowLabels === true,
-            });
-            await postView(message.sheet as string, view);
-            break;
-          }
-          case "sort": {
-            const view = getView(message.sheet);
-            view.sort(
-              Array.isArray(message.keys) ? (message.keys as SortKey[]) : [],
-            );
-            await postView(message.sheet as string, view);
-            break;
-          }
-          case "rows": {
-            const view = getView(message.sheet);
-            await panel.webview.postMessage({
-              type: "rows",
-              requestId: message.requestId,
-              sheet: message.sheet,
-              version: view.version,
-              ...view.block(
-                Number(message.startRow),
-                Number(message.rowCount),
-                Number(message.startColumn),
-                Number(message.columnCount),
-              ),
-            });
-            break;
-          }
-          case "copy":
-          case "export":
-          case "analysis": {
-            const view = getView(message.sheet);
-            const selection = message.selection as Selection;
-            if (!selection || typeof selection !== "object")
-              throw new Error("Missing selection.");
-            if (message.type === "copy") {
-              await vscode.env.clipboard.writeText(
-                message.format === "md"
-                  ? toMarkdownTable(view.valuesWithHeaders(selection))
-                  : toTabSeparated(view.values(selection)),
-              );
-            } else if (message.type === "export") {
-              await exportRange(
-                document,
-                message.sheet as string,
-                view.valuesWithHeaders(selection),
-                message.format,
-              );
-            } else {
-              const kind = message.kind;
-              if (kind !== "histogram" && kind !== "correlation")
-                throw new Error("Unsupported analysis.");
-              const rows = view.values(selection);
-              const names = view.columnNames(selection);
-              await panel.webview.postMessage({
-                type: "analysis",
-                kind,
-                sheet: message.sheet,
-                result:
-                  kind === "histogram"
-                    ? computeHistograms(rows, names)
-                    : computeCorrelation(rows, names),
-              });
-            }
-            break;
-          }
-        }
+        await this.pipelines.save(
+          document.uri.toString(),
+          sheet,
+          view.processing(),
+        );
       } catch (error) {
-        await panel.webview.postMessage({
-          type: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
+        if (!(error instanceof Error)) throw error;
+        throw new Error(
+          `Processing applied, but could not be saved: ${error.message}`,
+          { cause: error },
+        );
       }
+      await panel.webview.postMessage({ type: "pipeline-saved", sheet });
+    };
+
+    let messages = Promise.resolve();
+    panel.webview.onDidReceiveMessage((raw: unknown) => {
+      messages = messages.then(async () => {
+        if (!raw || typeof raw !== "object" || !("type" in raw)) return;
+        const message = raw as Record<string, unknown>;
+        try {
+          switch (message.type) {
+            case "ready":
+              await panel.webview.postMessage({
+                type: "workbook",
+                name: path.basename(document.uri.fsPath),
+                modifiedAt: document.modifiedAt,
+                size: document.size,
+                sheets: getSheetInfo(document.tables),
+              });
+              break;
+            case "view": {
+              const view = getView(message.sheet);
+              await postView(message.sheet as string, view);
+              break;
+            }
+            case "pipeline":
+              await applyPipeline(message.sheet, message.pipeline);
+              break;
+            case "table-select": {
+              const view = getView(message.sheet);
+              if (typeof message.table !== "string")
+                throw new Error("Missing table name.");
+              view.setTable(message.table);
+              await postView(message.sheet as string, view);
+              break;
+            }
+            case "pipeline-validate": {
+              const view = getView(message.sheet);
+              const pipeline = parsePipeline(message.pipeline);
+              runPipeline(view.table, pipeline);
+              await panel.webview.postMessage({
+                type: "pipeline-draft",
+                sheet: message.sheet,
+                pipeline,
+              });
+              break;
+            }
+            case "pipeline-import": {
+              const targets = await vscode.window.showOpenDialog({
+                canSelectMany: false,
+                filters: { "Processing pipelines": ["json"] },
+                openLabel: "Load processing",
+              });
+              if (targets?.[0]) {
+                const text = new TextDecoder().decode(
+                  await vscode.workspace.fs.readFile(targets[0]),
+                );
+                await applyPipeline(message.sheet, JSON.parse(text));
+              } else {
+                await panel.webview.postMessage({
+                  type: "pipeline-cancelled",
+                  sheet: message.sheet,
+                });
+              }
+              break;
+            }
+            case "pipeline-export": {
+              const view = getView(message.sheet);
+              const pipeline = parsePipeline(message.pipeline);
+              runPipeline(view.table, pipeline);
+              const target = await vscode.window.showSaveDialog({
+                defaultUri: vscode.Uri.file(
+                  `${document.uri.fsPath}.pipeline.json`,
+                ),
+                filters: { "Processing pipelines": ["json"] },
+                saveLabel: "Save processing",
+              });
+              if (target) {
+                if (target.toString() === document.uri.toString())
+                  throw new Error(
+                    "Choose a different file: processing cannot overwrite the source data.",
+                  );
+                await vscode.workspace.fs.writeFile(
+                  target,
+                  new TextEncoder().encode(
+                    JSON.stringify(pipeline, null, 2) + "\n",
+                  ),
+                );
+              }
+              await panel.webview.postMessage({
+                type: target ? "pipeline-exported" : "pipeline-cancelled",
+                sheet: message.sheet,
+              });
+              break;
+            }
+            case "sort": {
+              const view = getView(message.sheet);
+              view.sort(
+                Array.isArray(message.keys) ? (message.keys as SortKey[]) : [],
+              );
+              await postView(message.sheet as string, view);
+              break;
+            }
+            case "rows": {
+              const view = getView(message.sheet);
+              await panel.webview.postMessage({
+                type: "rows",
+                requestId: message.requestId,
+                sheet: message.sheet,
+                version: view.version,
+                ...view.block(
+                  Number(message.startRow),
+                  Number(message.rowCount),
+                  Number(message.startColumn),
+                  Number(message.columnCount),
+                ),
+              });
+              break;
+            }
+            case "copy":
+            case "export":
+            case "analysis": {
+              const view = getView(message.sheet);
+              const selection = message.selection as Selection;
+              if (!selection || typeof selection !== "object")
+                throw new Error("Missing selection.");
+              if (message.type === "copy") {
+                await vscode.env.clipboard.writeText(
+                  message.format === "md"
+                    ? toMarkdownTable(view.valuesWithHeaders(selection))
+                    : toTabSeparated(view.values(selection)),
+                );
+              } else if (message.type === "export") {
+                await exportRange(
+                  document,
+                  message.sheet as string,
+                  view.valuesWithHeaders(selection),
+                  message.format,
+                );
+              } else {
+                const kind = message.kind;
+                if (kind !== "histogram" && kind !== "correlation")
+                  throw new Error("Unsupported analysis.");
+                const rows = view.values(selection);
+                const names = view.columnNames(selection);
+                await panel.webview.postMessage({
+                  type: "analysis",
+                  kind,
+                  sheet: message.sheet,
+                  result:
+                    kind === "histogram"
+                      ? computeHistograms(rows, names)
+                      : computeCorrelation(rows, names),
+                });
+              }
+              break;
+            }
+          }
+        } catch (error) {
+          await panel.webview.postMessage({
+            type:
+              typeof message.type === "string" &&
+              message.type.startsWith("pipeline")
+                ? "pipeline-error"
+                : "error",
+            sheet: message.sheet,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
     });
   }
 }
@@ -253,6 +379,7 @@ function renderHtml(
   webview: vscode.Webview,
   scriptUri: vscode.Uri,
   styleUri: vscode.Uri,
+  processingUri: vscode.Uri,
 ): string {
   const nonce = randomBytes(18).toString("base64");
   return `<!doctype html>
@@ -274,6 +401,36 @@ function renderHtml(
       </section>
       <h2>Sheets <span id="sheet-count"></span></h2>
       <nav id="sheets" aria-label="Worksheets"></nav>
+      <h2>Tables</h2>
+      <nav id="processing-tables" aria-label="Processing tables"></nav>
+      <section id="processing" aria-labelledby="processing-heading">
+        <h2 id="processing-heading">Processing</h2>
+        <p class="processing-hint">Steps run in order, without changing the source file.</p>
+        <fieldset id="pipeline-controls" disabled>
+        <fieldset id="pipeline-visual">
+        <div id="pipeline-steps"></div>
+        <div class="processing-actions">
+          <button type="button" id="pipeline-add-filter">Add row filter</button>
+          <button type="button" id="pipeline-add-columns">Select columns</button>
+          <button type="button" id="pipeline-add-pivot">Add pivot</button>
+        </div>
+        </fieldset>
+        <details id="pipeline-json-details">
+          <summary>Edit JSON</summary>
+          <label for="pipeline-json">Versioned processing pipeline</label>
+          <textarea id="pipeline-json" rows="12" spellcheck="false"></textarea>
+          <button type="button" id="pipeline-use-json">Use JSON in editor</button>
+        </details>
+        <div class="processing-actions">
+          <button type="button" id="pipeline-apply">Apply and save locally</button>
+          <button type="button" id="pipeline-reset">Reset steps</button>
+          <button type="button" id="pipeline-import">Load JSON…</button>
+          <button type="button" id="pipeline-export">Save JSON…</button>
+        </div>
+        </fieldset>
+        <p id="pipeline-status" role="status" aria-live="polite"></p>
+        <p id="pipeline-error" role="alert" hidden></p>
+      </section>
     </aside>
     <div id="sidebar-divider" class="divider" role="separator" aria-label="Resize worksheet panel" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="600" aria-valuenow="280" tabindex="0"></div>
     <section id="sheet-panel" aria-label="Worksheet data">
@@ -308,13 +465,17 @@ function renderHtml(
       <div id="analysis-content"></div>
     </div>
   </div>
+  <script nonce="${nonce}" src="${webview.asWebviewUri(processingUri)}"></script>
   <script nonce="${nonce}" src="${webview.asWebviewUri(scriptUri)}"></script>
 </body>
 </html>`;
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new ExcelEditorProvider(context.extensionUri);
+  const provider = new ExcelEditorProvider(
+    context.extensionUri,
+    new PipelineStore(context.workspaceState),
+  );
   const options = { webviewOptions: { retainContextWhenHidden: true } };
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(viewType, provider, options),

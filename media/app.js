@@ -11,6 +11,7 @@
   const sidebar = document.getElementById("sidebar");
   const divider = document.getElementById("sidebar-divider");
   const sheetsElement = document.getElementById("sheets");
+  const tablesElement = document.getElementById("processing-tables");
   const grid = document.getElementById("grid");
   const table = grid.querySelector("table");
   const head = document.getElementById("grid-head");
@@ -20,6 +21,13 @@
   const contextMenu = document.getElementById("context-menu");
   const useColumnNames = document.getElementById("use-column-names");
   const useRowLabels = document.getElementById("use-row-labels");
+  const processing = window.createProcessingEditor(
+    (message) => vscode.postMessage(message),
+    (headers) => {
+      useColumnNames.checked = view?.pivoted ? true : headers.columnNames;
+      useRowLabels.checked = view?.pivoted ? false : headers.rowLabels;
+    },
+  );
   const sheets = new Map();
   let selectedSheet;
   /** Last "view" message for the selected sheet, in display coordinates. */
@@ -284,18 +292,34 @@
   }
 
   function receiveView(message) {
+    processing.receiveView(message);
     if (message.sheet !== selectedSheet) return;
     const keepSelection =
       !!view &&
       view.sheet === message.sheet &&
+      view.activeTable === message.activeTable &&
       view.rows === message.rows &&
       view.columns === message.columns &&
       view.rowOffset === message.rowOffset &&
       view.columnOffset === message.columnOffset;
+    const keepProcessing =
+      !!view &&
+      JSON.stringify(view.pipeline) === JSON.stringify(message.pipeline);
     view = message;
+    renderProcessingTables(message);
+    const sheet = sheets.get(selectedSheet);
+    if (message.pivoted) {
+      useColumnNames.checked = true;
+      useRowLabels.checked = false;
+    } else {
+      useColumnNames.checked = message.pipeline.headers.columnNames;
+      useRowLabels.checked = message.pipeline.headers.rowLabels;
+    }
+    useColumnNames.disabled = message.pivoted || sheet.rows < 2;
+    useRowLabels.disabled = message.pivoted || sheet.columns < 2;
     block = undefined;
     pendingRequest = 0;
-    if (!keepSelection) {
+    if (!keepSelection || !keepProcessing) {
       ranges = [];
       grid.scrollTop = 0;
       grid.scrollLeft = 0;
@@ -307,19 +331,46 @@
     render();
   }
 
+  function renderProcessingTables(message) {
+    tablesElement.replaceChildren();
+    for (const name of message.processingTables) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sheet-button";
+      button.textContent =
+        name === "$source" ? `${message.sheet} (base)` : name;
+      button.setAttribute(
+        "aria-current",
+        name === message.activeTable ? "true" : "false",
+      );
+      button.addEventListener("click", () => {
+        vscode.postMessage({
+          type: "table-select",
+          sheet: selectedSheet,
+          table: name,
+        });
+      });
+      tablesElement.append(button);
+    }
+    document.getElementById("sheet-name").textContent =
+      message.activeTable === "$source"
+        ? message.sheet
+        : `${message.sheet} / ${message.activeTable}`;
+  }
+
   function requestView() {
     const sheet = sheets.get(selectedSheet);
     if (!sheet) return;
     vscode.postMessage({
       type: "view",
       sheet: selectedSheet,
-      columnNames: sheet.useColumnNames,
-      rowLabels: sheet.useRowLabels,
     });
   }
 
   function selectSheet(name) {
     selectedSheet = name;
+    processing.selectSheet(name);
+    tablesElement.replaceChildren();
     view = undefined;
     block = undefined;
     pendingRequest = 0;
@@ -332,9 +383,7 @@
       );
     });
     const info = sheets.get(name);
-    useColumnNames.checked = info.useColumnNames;
     useColumnNames.disabled = info.rows < 2;
-    useRowLabels.checked = info.useRowLabels;
     useRowLabels.disabled = info.columns < 2;
     document.getElementById("sheet-name").textContent = name;
     document.getElementById("dimensions").textContent = "Loading…";
@@ -359,8 +408,6 @@
     workbook.sheets.forEach((sheet) => {
       sheets.set(sheet.name, {
         ...sheet,
-        useColumnNames: !!sheet.columnNames,
-        useRowLabels: sheet.rowLabels,
       });
       const button = document.createElement("button");
       button.className = "sheet-button";
@@ -517,6 +564,8 @@
     if (ranges.length > 1) return `${ranges.length} ranges (${size})`;
     const box = bounds(ranges[0]);
     if (view.sort.length > 0) return `${size} (sorted rows)`;
+    if (view.pivoted) return `${size} (pivot rows)`;
+    if (view.filtered) return `${size} (filtered rows)`;
     const start = cellReference(box.startRow, box.startColumn);
     const end = cellReference(box.endRow, box.endColumn);
     return start === end ? start : `${start}:${end} (${size})`;
@@ -775,7 +824,12 @@
       scrollToCell(next);
     });
     document.addEventListener("copy", (event) => {
-      if (!view || ranges.length === 0) return;
+      if (
+        !view ||
+        ranges.length === 0 ||
+        !grid.contains(document.activeElement)
+      )
+        return;
       event.preventDefault();
       sendSelection({ type: "copy" });
     });
@@ -885,6 +939,11 @@
     const message = event.data;
     if (message.type === "workbook") renderWorkbook(message);
     else if (message.type === "view") receiveView(message);
+    else if (
+      typeof message.type === "string" &&
+      message.type.startsWith("pipeline-")
+    )
+      processing.receiveMessage(message);
     else if (message.type === "rows") receiveBlock(message);
     else if (message.type === "analysis") renderAnalysis(message);
     else if (message.type === "error") {
@@ -1084,11 +1143,10 @@
 
   function setupHeaderOptions() {
     const update = () => {
-      const sheet = sheets.get(selectedSheet);
-      if (!sheet) return;
-      sheet.useColumnNames = useColumnNames.checked;
-      sheet.useRowLabels = useRowLabels.checked;
-      requestView();
+      processing.setHeaders({
+        columnNames: useColumnNames.checked,
+        rowLabels: useRowLabels.checked,
+      });
     };
     useColumnNames.addEventListener("change", update);
     useRowLabels.addEventListener("change", update);

@@ -1,4 +1,13 @@
 import { toNumber } from "./analysis";
+import {
+  Pipeline,
+  PipelineColumn,
+  PipelineTable,
+  SOURCE_TABLE,
+  parsePipeline,
+  pipelineColumns,
+  runPipelineTables,
+} from "./pipeline";
 import { CellValue, Table, cell, columnLetter } from "./workbook";
 
 /** Inclusive interval of display rows or columns. */
@@ -54,7 +63,21 @@ export function naturalKey(text: string): string {
  * and follow the current sort order, to sheet coordinates.
  */
 export class SheetView {
-  private options: ViewOptions = { columnNames: false, rowLabels: false };
+  private pipeline: Pipeline = {
+    version: 3,
+    headers: { columnNames: false, rowLabels: false },
+    steps: [],
+  };
+  private sourceColumns: number[] = [];
+  private displayedColumns: number[] = [];
+  private filteredRows: Int32Array | null = null;
+  private activeTable = SOURCE_TABLE;
+  private pipelineTables = new Map<string, PipelineTable>();
+  private activeData: Table;
+  private activeColumnNames = false;
+  private activeRowLabels = false;
+  private activePivot = false;
+  private stepColumns: (PipelineColumn[] | null)[] = [];
   /** Sort keys in sheet columns. */
   private sortKeys: { column: number; descending: boolean }[] = [];
   /** Sheet row of each display row when sorted. */
@@ -65,29 +88,91 @@ export class SheetView {
     readonly table: Table,
     options?: ViewOptions,
   ) {
-    if (options) this.configure(options);
+    this.activeData = table;
+    this.configure(options ?? this.pipeline.headers);
   }
 
   get rowOffset(): number {
-    return this.options.columnNames && this.table.rows.length > 0 ? 1 : 0;
+    return this.activeColumnNames && this.activeData.rows.length > 0 ? 1 : 0;
   }
 
   get columnOffset(): number {
-    return this.options.rowLabels && this.table.columnCount > 0 ? 1 : 0;
+    return this.activeRowLabels && this.sourceColumns.includes(0) ? 1 : 0;
   }
 
   get rowCount(): number {
-    return Math.max(0, this.table.rows.length - this.rowOffset);
+    return (
+      this.filteredRows?.length ??
+      Math.max(0, this.activeData.rows.length - this.rowOffset)
+    );
   }
 
   get columnCount(): number {
-    return Math.max(0, this.table.columnCount - this.columnOffset);
+    return this.displayedColumns.length;
   }
 
   configure(options: ViewOptions): void {
-    this.options = { ...options };
-    this.sortKeys = this.sortKeys.filter(
-      (key) => key.column >= this.columnOffset,
+    this.setPipeline({ ...this.pipeline, headers: options });
+  }
+
+  processing(): Pipeline {
+    return parsePipeline(this.pipeline);
+  }
+
+  setPipeline(input: unknown): void {
+    const pipeline = parsePipeline(input);
+    const previews: (PipelineColumn[] | null)[] = pipeline.steps.map(
+      () => null,
+    );
+    const results = runPipelineTables(this.table, pipeline, (index, output) => {
+      if (pipeline.steps[index]?.type === "pivot")
+        previews[index] = pipelineColumns(output);
+    });
+    this.pipeline = pipeline;
+    this.pipelineTables = results;
+    this.stepColumns = previews;
+    this.setTable(
+      results.has(this.activeTable) ? this.activeTable : SOURCE_TABLE,
+    );
+  }
+
+  tableNames(): string[] {
+    return [...this.pipelineTables.keys()];
+  }
+
+  selectedTable(): string {
+    return this.activeTable;
+  }
+
+  isFiltered(): boolean {
+    return this.filteredRows !== null;
+  }
+
+  isPivoted(): boolean {
+    return this.activePivot;
+  }
+
+  pivotPreviews(): (PipelineColumn[] | null)[] {
+    return this.stepColumns;
+  }
+
+  setTable(name: string): void {
+    const result = this.pipelineTables.get(name);
+    if (!result) throw new Error(`Table "${name}" does not exist.`);
+    if (this.activeTable !== name || this.activeData !== result.data)
+      this.sortKeys = [];
+    this.activeTable = name;
+    this.activeData = result.data;
+    this.activeColumnNames = result.columnNames;
+    this.activeRowLabels = result.rowLabels;
+    this.activePivot = result.pivoted;
+    this.sourceColumns = result.columns.map((ref) => result.indices.get(ref)!);
+    this.filteredRows = result.rows;
+    this.displayedColumns = this.columnOffset
+      ? this.sourceColumns.filter((column) => column !== 0)
+      : this.sourceColumns;
+    this.sortKeys = this.sortKeys.filter((key) =>
+      this.displayedColumns.includes(key.column),
     );
     this.applySort();
   }
@@ -97,7 +182,7 @@ export class SheetView {
   }
 
   sheetColumn(column: number): number {
-    return column + this.columnOffset;
+    return this.displayedColumns[column]!;
   }
 
   titles(): ColumnTitle[] {
@@ -112,13 +197,26 @@ export class SheetView {
     return titles;
   }
 
+  sourceTitles(): (ColumnTitle & { source: number })[] {
+    return Array.from({ length: this.table.columnCount }, (_, source) => {
+      const value = this.pipeline.headers.columnNames
+        ? cell(this.table, 0, source)
+        : null;
+      return {
+        source,
+        name: value === null || value === "" ? null : String(value),
+        letter: columnLetter(source),
+      };
+    });
+  }
+
   corner(): string | null {
-    return this.options.rowLabels ? this.columnName(0) : null;
+    return this.columnOffset ? this.columnName(0) : null;
   }
 
   sort(keys: SortKey[]): void {
     const seen = new Set<number>();
-    this.sortKeys = [];
+    const sortKeys: typeof this.sortKeys = [];
     for (const key of keys) {
       if (
         !Number.isSafeInteger(key.column) ||
@@ -129,14 +227,15 @@ export class SheetView {
       const column = this.sheetColumn(key.column);
       if (seen.has(column)) continue;
       seen.add(column);
-      this.sortKeys.push({ column, descending: key.descending === true });
+      sortKeys.push({ column, descending: key.descending === true });
     }
+    this.sortKeys = sortKeys;
     this.applySort();
   }
 
   displaySort(): SortKey[] {
     return this.sortKeys.map((key) => ({
-      column: key.column - this.columnOffset,
+      column: this.displayedColumns.indexOf(key.column),
       descending: key.descending,
     }));
   }
@@ -161,9 +260,9 @@ export class SheetView {
       const sheetRow = this.sheetRow(row);
       const values: CellValue[] = [];
       for (let column = startColumn; column < endColumn; column++)
-        values.push(cell(this.table, sheetRow, this.sheetColumn(column)));
+        values.push(cell(this.activeData, sheetRow, this.sheetColumn(column)));
       rows.push(values);
-      labels?.push(cell(this.table, sheetRow, 0));
+      labels?.push(cell(this.activeData, sheetRow, 0));
       sheetRows.push(sheetRow);
     }
     return {
@@ -185,7 +284,7 @@ export class SheetView {
     return rows.map((row) => {
       const sheetRow = this.sheetRow(row);
       return columns.map((column) =>
-        cell(this.table, sheetRow, this.sheetColumn(column)),
+        cell(this.activeData, sheetRow, this.sheetColumn(column)),
       );
     });
   }
@@ -196,7 +295,7 @@ export class SheetView {
     if (this.columnOffset) {
       const rows = this.expand(selection.rows, this.rowCount, "row");
       values.forEach((row, index) =>
-        row.unshift(cell(this.table, this.sheetRow(rows[index]!), 0)),
+        row.unshift(cell(this.activeData, this.sheetRow(rows[index]!), 0)),
       );
     }
     if (this.rowOffset) {
@@ -206,9 +305,9 @@ export class SheetView {
         "column",
       );
       const header = columns.map((column) =>
-        cell(this.table, 0, this.sheetColumn(column)),
+        cell(this.activeData, 0, this.sheetColumn(column)),
       );
-      if (this.columnOffset) header.unshift(cell(this.table, 0, 0));
+      if (this.columnOffset) header.unshift(cell(this.activeData, 0, 0));
       values.unshift(header);
     }
     return values;
@@ -226,7 +325,7 @@ export class SheetView {
 
   private columnName(sheetColumn: number): string | null {
     if (!this.rowOffset) return null;
-    const value = cell(this.table, 0, sheetColumn);
+    const value = cell(this.activeData, 0, sheetColumn);
     return value === null || value === "" ? null : String(value);
   }
 
@@ -259,7 +358,7 @@ export class SheetView {
   private applySort(): void {
     this.version += 1;
     if (this.sortKeys.length === 0) {
-      this.order = null;
+      this.order = this.filteredRows;
       return;
     }
     const offset = this.rowOffset;
@@ -270,7 +369,10 @@ export class SheetView {
       const numbers = new Float64Array(count);
       const texts: string[] = new Array<string>(count);
       for (let row = 0; row < count; row++) {
-        const value = cell(this.table, row + offset, key.column);
+        const source = this.filteredRows
+          ? this.filteredRows[row]!
+          : row + offset;
+        const value = cell(this.activeData, source, key.column);
         const number = typeof value === "boolean" ? null : toNumber(value);
         if (value === null || value === "") kinds[row] = 2;
         else if (number !== null) numbers[row] = number;
@@ -299,7 +401,9 @@ export class SheetView {
       }
       return a - b;
     });
-    this.order = Int32Array.from(indices, (row) => row + offset);
+    this.order = Int32Array.from(indices, (row) =>
+      this.filteredRows ? this.filteredRows[row]! : row + offset,
+    );
   }
 }
 
