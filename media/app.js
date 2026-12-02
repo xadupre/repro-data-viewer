@@ -11,7 +11,7 @@
   const sidebar = document.getElementById("sidebar");
   const divider = document.getElementById("sidebar-divider");
   const sheetsElement = document.getElementById("sheets");
-  const tablesElement = document.getElementById("processing-tables");
+  const tablesElement = document.getElementById("tables");
   const grid = document.getElementById("grid");
   const table = grid.querySelector("table");
   const head = document.getElementById("grid-head");
@@ -19,6 +19,9 @@
   const error = document.getElementById("error");
   const selectionLabel = document.getElementById("selection");
   const contextMenu = document.getElementById("context-menu");
+  let contextTable;
+  let contextCell;
+  let contextReturnTarget = grid;
   const useColumnNames = document.getElementById("use-column-names");
   const useRowLabels = document.getElementById("use-row-labels");
   const processing = window.createProcessingEditor(
@@ -30,6 +33,9 @@
   );
   const sheets = new Map();
   let selectedSheet;
+  let selectedTable = "$source";
+  let navigation = 0;
+  let tables = [];
   /** Last "view" message for the selected sheet, in display coordinates. */
   let view;
   /** Last block of values received for the current view. */
@@ -292,8 +298,21 @@
   }
 
   function receiveView(message) {
+    tables = message.tables;
+    if (message.navigation !== undefined && message.navigation !== navigation)
+      return;
     processing.receiveView(message);
     if (message.sheet !== selectedSheet) return;
+    if (
+      !tables.some(
+        (entry) =>
+          entry.sheet === message.sheet && entry.table === message.activeTable,
+      )
+    ) {
+      selectedTable = undefined;
+      updateTables(tables);
+      return;
+    }
     const keepSelection =
       !!view &&
       view.sheet === message.sheet &&
@@ -306,7 +325,8 @@
       !!view &&
       JSON.stringify(view.pipeline) === JSON.stringify(message.pipeline);
     view = message;
-    renderProcessingTables(message);
+    selectedTable = message.activeTable;
+    renderTables();
     const sheet = sheets.get(selectedSheet);
     if (message.pivoted) {
       useColumnNames.checked = true;
@@ -331,31 +351,52 @@
     render();
   }
 
-  function renderProcessingTables(message) {
+  function renderTables() {
+    sheetsElement.replaceChildren();
     tablesElement.replaceChildren();
-    for (const name of message.processingTables) {
+    document.getElementById("sheet-count").textContent = String(
+      tables.filter((entry) => entry.original).length,
+    );
+    document.getElementById("table-count").textContent = String(
+      tables.filter((entry) => !entry.original).length,
+    );
+    document.getElementById("workbook-save").disabled = tables.length === 0;
+    for (const entry of tables) {
+      const name = entry.original ? entry.sheet : entry.table;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sheet-button";
-      button.textContent =
-        name === "$source" ? `${message.sheet} (base)` : name;
+      button.dataset.sheet = entry.sheet;
+      button.dataset.table = entry.table;
+      const title = document.createElement("span");
+      title.textContent = name;
+      const origin = document.createElement("small");
+      origin.className = "table-origin";
+      origin.textContent = entry.original
+        ? "Original file"
+        : `Derived · ${entry.sheet}`;
+      button.append(title, origin);
+      const info = sheets.get(entry.sheet);
+      button.title = entry.original
+        ? `${info.rows.toLocaleString()} rows × ${info.columns.toLocaleString()} columns · Original file`
+        : `Derived from ${entry.sheet}`;
       button.setAttribute(
         "aria-current",
-        name === message.activeTable ? "true" : "false",
+        entry.sheet === selectedSheet && entry.table === selectedTable
+          ? "true"
+          : "false",
       );
       button.addEventListener("click", () => {
-        vscode.postMessage({
-          type: "table-select",
-          sheet: selectedSheet,
-          table: name,
-        });
+        selectSheet(entry.sheet, entry.table);
       });
-      tablesElement.append(button);
+      (entry.original ? sheetsElement : tablesElement).append(button);
     }
     document.getElementById("sheet-name").textContent =
-      message.activeTable === "$source"
-        ? message.sheet
-        : `${message.sheet} / ${message.activeTable}`;
+      selectedSheet === undefined
+        ? "No tables"
+        : selectedTable === "$source"
+          ? selectedSheet
+          : `${selectedSheet} / ${selectedTable}`;
   }
 
   function requestView() {
@@ -364,28 +405,25 @@
     vscode.postMessage({
       type: "view",
       sheet: selectedSheet,
+      table: selectedTable,
+      navigation,
     });
   }
 
-  function selectSheet(name) {
+  function selectSheet(name, table = "$source") {
     selectedSheet = name;
-    processing.selectSheet(name);
-    tablesElement.replaceChildren();
+    selectedTable = table;
+    navigation++;
+    processing.selectSheet(name, table);
     view = undefined;
     block = undefined;
     pendingRequest = 0;
     ranges = [];
     updateSelectionLabel();
-    document.querySelectorAll(".sheet-button").forEach((button) => {
-      button.setAttribute(
-        "aria-current",
-        button.dataset.sheet === name ? "true" : "false",
-      );
-    });
+    renderTables();
     const info = sheets.get(name);
     useColumnNames.disabled = info.rows < 2;
     useRowLabels.disabled = info.columns < 2;
-    document.getElementById("sheet-name").textContent = name;
     document.getElementById("dimensions").textContent = "Loading…";
     head.replaceChildren();
     body.replaceChildren();
@@ -401,25 +439,58 @@
     document.getElementById("file-date").textContent = new Date(
       workbook.modifiedAt,
     ).toLocaleString();
-    document.getElementById("sheet-count").textContent = String(
-      workbook.sheets.length,
-    );
-    sheetsElement.replaceChildren();
+    tables = workbook.tables;
     workbook.sheets.forEach((sheet) => {
       sheets.set(sheet.name, {
         ...sheet,
       });
-      const button = document.createElement("button");
-      button.className = "sheet-button";
-      button.type = "button";
-      button.dataset.sheet = sheet.name;
-      button.textContent = sheet.name;
-      button.title = `${sheet.rows.toLocaleString()} rows × ${sheet.columns.toLocaleString()} columns`;
-      button.addEventListener("click", () => selectSheet(sheet.name));
-      sheetsElement.append(button);
     });
-    if (workbook.sheets.length > 0) selectSheet(workbook.sheets[0].name);
+    if (tables.length > 0) selectSheet(tables[0].sheet, tables[0].table);
+    else renderTables();
   }
+
+  function updateTables(entries) {
+    tables = entries;
+    if (
+      tables.some(
+        (entry) =>
+          entry.sheet === selectedSheet && entry.table === selectedTable,
+      )
+    ) {
+      renderTables();
+      return;
+    }
+    if (tables.length) {
+      selectSheet(tables[0].sheet, tables[0].table);
+      return;
+    }
+    selectedSheet = undefined;
+    selectedTable = undefined;
+    navigation++;
+    view = undefined;
+    block = undefined;
+    pendingRequest = 0;
+    ranges = [];
+    processing.selectSheet(undefined, undefined);
+    head.replaceChildren();
+    body.replaceChildren();
+    useColumnNames.disabled = true;
+    useRowLabels.disabled = true;
+    document.getElementById("dimensions").textContent = "";
+    updateSelectionLabel();
+    renderTables();
+  }
+
+  document.getElementById("workbook-save").addEventListener("click", () => {
+    vscode.postMessage({ type: "save-workbook" });
+  });
+
+  document.getElementById("table-add").addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    document.getElementById("tables-section").open = true;
+    processing.createTable(selectedTable);
+  });
 
   function setupResize() {
     let startX;
@@ -747,6 +818,8 @@
       const target = targetFromEvent(event);
       if (!target) return;
       event.preventDefault();
+      if (target.kind === "column" && processing.insertColumn(view, target.col))
+        return;
       grid.focus();
       const mode = event.shiftKey
         ? "extend"
@@ -872,19 +945,54 @@
   }
 
   function setupContextMenu() {
-    grid.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const target = targetFromEvent(event);
-      if (target && !isTargetSelected(target)) selectTarget(target, "replace");
-      if (ranges.length === 0) return;
-      contextMenu.querySelector('[data-action="sort-clear"]').disabled =
-        !view || view.sort.length === 0;
+    const showMenu = (event, entry, returnTarget) => {
+      contextTable = entry;
+      contextReturnTarget = returnTarget;
+      for (const item of contextMenu.children)
+        item.hidden = entry
+          ? item.dataset.action !== "remove-table"
+          : item.dataset.action === "remove-table";
       contextMenu.hidden = false;
       const { width, height } = contextMenu.getBoundingClientRect();
       contextMenu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - width))}px`;
       contextMenu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - height))}px`;
-      contextMenu.querySelector("button")?.focus();
+      contextMenu.querySelector("button:not([hidden]):not(:disabled)")?.focus();
+    };
+    const tableContextMenu = (event) => {
+      const target = event.target.closest("button[data-sheet]");
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      showMenu(
+        event,
+        { sheet: target.dataset.sheet, table: target.dataset.table },
+        target,
+      );
+    };
+    sheetsElement.addEventListener("contextmenu", tableContextMenu);
+    tablesElement.addEventListener("contextmenu", tableContextMenu);
+    grid.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const target = targetFromEvent(event);
+      contextCell =
+        target?.kind === "cell" && view
+          ? {
+              sheet: selectedSheet,
+              table: selectedTable,
+              version: view.version,
+              row: target.row,
+              column: target.col,
+              navigation,
+            }
+          : undefined;
+      contextMenu.querySelector('[data-action="edit-cell"]').disabled =
+        !contextCell;
+      if (target && !isTargetSelected(target)) selectTarget(target, "replace");
+      if (ranges.length === 0) return;
+      contextMenu.querySelector('[data-action="sort-clear"]').disabled =
+        !view || view.sort.length === 0;
+      showMenu(event, undefined, grid);
     });
     contextMenu.addEventListener("click", (event) => {
       const button =
@@ -892,10 +1000,16 @@
           ? event.target.closest("button[data-action]")
           : null;
       hideContextMenu();
-      grid.focus();
+      contextReturnTarget.focus();
+      if (button?.dataset.action === "remove-table" && contextTable) {
+        vscode.postMessage({ type: "table-remove", ...contextTable });
+        return;
+      }
       if (!button || !view) return;
       const action = button.dataset.action;
-      if (action === "copy") sendSelection({ type: "copy" });
+      if (action === "edit-cell" && contextCell)
+        vscode.postMessage({ type: "cell-edit", ...contextCell });
+      else if (action === "copy") sendSelection({ type: "copy" });
       else if (action === "copy-md")
         sendSelection({ type: "copy", format: "md" });
       else if (action === "sort-asc") sortBySelection(false);
@@ -912,11 +1026,13 @@
       } else sendSelection({ type: "export", format: action });
     });
     contextMenu.addEventListener("keydown", (event) => {
-      const items = [...contextMenu.querySelectorAll("button:not(:disabled)")];
+      const items = [
+        ...contextMenu.querySelectorAll("button:not(:disabled):not([hidden])"),
+      ];
       const index = items.indexOf(document.activeElement);
       if (event.key === "Escape") {
         hideContextMenu();
-        grid.focus();
+        contextReturnTarget.focus();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
@@ -938,6 +1054,7 @@
   window.addEventListener("message", (event) => {
     const message = event.data;
     if (message.type === "workbook") renderWorkbook(message);
+    else if (message.type === "tables") updateTables(message.tables);
     else if (message.type === "view") receiveView(message);
     else if (
       typeof message.type === "string" &&

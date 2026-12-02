@@ -4,15 +4,17 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import ExcelJS from "exceljs";
 import { computeCorrelation, computeHistograms } from "./analysis";
-import { parsePipeline, runPipeline } from "./pipeline";
+import { parsePipeline, tablePipeline } from "./pipeline";
 import { PipelineStore } from "./pipeline-store";
 import { Selection, SheetView, SortKey } from "./view";
+import { WorkbookView } from "./workbook-view";
 import {
   CellValue,
   Table,
   createRangeWorkbook,
   detectHeaders,
   getSheetInfo,
+  parseCellInput,
   tableFromCsv,
   tablesFromJson,
   tablesFromWorkbook,
@@ -106,7 +108,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         });
         try {
           const saved = this.pipelines.load(document.uri.toString(), sheet);
-          if (saved) view.setPipeline(saved);
+          view.setPipeline(tablePipeline(saved ?? view.processing()));
         } catch (error) {
           if (!(error instanceof Error)) throw error;
           restoreErrors.set(
@@ -114,11 +116,22 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
             `Saved processing was not applied: ${error.message}`,
           );
         }
+        if (view.processing().version !== 4)
+          view.setPipeline(tablePipeline(view.processing()));
         views.set(sheet, view);
       }
       return view;
     };
-    const postView = (sheet: string, view: SheetView) =>
+    const workbookView = new WorkbookView(
+      document.tables.map((table) => table.name),
+      getView,
+    );
+    const tableList = () => workbookView.tables();
+    const validatedPipeline = (sheet: unknown, input: unknown) => {
+      const pipeline = tablePipeline(parsePipeline(input));
+      return getView(sheet).validatePipeline(pipeline);
+    };
+    const postView = (sheet: string, view: SheetView, navigation?: unknown) =>
       panel.webview.postMessage({
         type: "view",
         sheet,
@@ -128,22 +141,44 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         rowOffset: view.rowOffset,
         columnOffset: view.columnOffset,
         titles: view.titles(),
+        columnRefs: view.columnReferences(),
         corner: view.corner(),
         sort: view.displaySort(),
         pipeline: view.processing(),
-        processingTables: view.tableNames(),
+        tables: tableList(),
+        navigation,
         activeTable: view.selectedTable(),
         filtered: view.isFiltered(),
         pivoted: view.isPivoted(),
-        pivotPreviews: view.pivotPreviews(),
+        stepPreviews: view.stepPreviews(),
         sourceColumns: view.sourceTitles(),
         pipelineError: restoreErrors.get(sheet),
       });
 
-    const applyPipeline = async (sheet: unknown, input: unknown) => {
+    const applyPipeline = async (
+      sheet: unknown,
+      input: unknown,
+      result?: unknown,
+    ) => {
       if (typeof sheet !== "string") throw new Error("Missing sheet.");
       const view = getView(sheet);
-      view.setPipeline(input);
+      if (view.hasResultEdits()) {
+        const answer = await vscode.window.showWarningMessage(
+          "Replay will replace manual edits to result tables. Save the visible data first if you want to keep those edits.",
+          { modal: true },
+          "Replay",
+        );
+        if (answer !== "Replay") {
+          await panel.webview.postMessage({
+            type: "pipeline-cancelled",
+            sheet,
+          });
+          return;
+        }
+      }
+      view.setPipeline(tablePipeline(parsePipeline(input)));
+      if (typeof result === "string" && view.tableNames().includes(result))
+        view.setTable(result);
       restoreErrors.delete(sheet);
       await postView(sheet, view);
       try {
@@ -176,16 +211,59 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
                 modifiedAt: document.modifiedAt,
                 size: document.size,
                 sheets: getSheetInfo(document.tables),
+                tables: tableList(),
               });
               break;
             case "view": {
               const view = getView(message.sheet);
-              await postView(message.sheet as string, view);
+              if (typeof message.table === "string")
+                view.setTable(message.table);
+              await postView(message.sheet as string, view, message.navigation);
               break;
             }
             case "pipeline":
-              await applyPipeline(message.sheet, message.pipeline);
+            case "pipeline-replay":
+              await applyPipeline(
+                message.sheet,
+                message.pipeline,
+                message.result,
+              );
               break;
+            case "table-remove":
+              if (
+                typeof message.sheet !== "string" ||
+                typeof message.table !== "string"
+              )
+                throw new Error("Missing table or sheet name.");
+              workbookView.remove(message.sheet, message.table);
+              await panel.webview.postMessage({
+                type: "tables",
+                tables: tableList(),
+              });
+              break;
+            case "save-workbook": {
+              const target = await vscode.window.showSaveDialog({
+                defaultUri: vscode.Uri.file(
+                  document.uri.fsPath.replace(/\.[^.]+$/, "") + "-view.xlsx",
+                ),
+                filters: { "Excel workbooks": ["xlsx"] },
+                saveLabel: "Save",
+              });
+              if (!target) break;
+              if (target.toString() === document.uri.toString())
+                throw new Error(
+                  "Choose a different file: Save cannot overwrite the source data.",
+                );
+              const buffer = await workbookView.workbook().xlsx.writeBuffer();
+              await vscode.workspace.fs.writeFile(
+                target,
+                new Uint8Array(buffer),
+              );
+              void vscode.window.showInformationMessage(
+                `Saved visible tables to ${path.basename(target.fsPath)}.`,
+              );
+              break;
+            }
             case "table-select": {
               const view = getView(message.sheet);
               if (typeof message.table !== "string")
@@ -194,15 +272,49 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               await postView(message.sheet as string, view);
               break;
             }
-            case "pipeline-validate": {
+            case "cell-edit": {
               const view = getView(message.sheet);
-              const pipeline = parsePipeline(message.pipeline);
-              runPipeline(view.table, pipeline);
-              await panel.webview.postMessage({
-                type: "pipeline-draft",
-                sheet: message.sheet,
-                pipeline,
+              if (
+                message.table !== view.selectedTable() ||
+                message.version !== view.version
+              )
+                throw new Error(
+                  "The view changed. Select the cell again before editing.",
+                );
+              const row = Number(message.row);
+              const column = Number(message.column);
+              const value = view.values({
+                rows: [[row, row]],
+                columns: [[column, column]],
+              })[0]![0]!;
+              const text = await vscode.window.showInputBox({
+                title: "Edit cell",
+                prompt:
+                  "Text in double quotes, a number, true, false or null. The source file is unchanged.",
+                value: JSON.stringify(value),
+                validateInput: (input) => {
+                  try {
+                    parseCellInput(input);
+                    return undefined;
+                  } catch (error) {
+                    if (!(error instanceof Error)) throw error;
+                    return error.message;
+                  }
+                },
               });
+              if (text !== undefined) {
+                view.editCell(
+                  row,
+                  column,
+                  parseCellInput(text),
+                  Number(message.version),
+                );
+                await postView(
+                  message.sheet as string,
+                  view,
+                  message.navigation,
+                );
+              }
               break;
             }
             case "pipeline-import": {
@@ -225,9 +337,10 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               break;
             }
             case "pipeline-export": {
-              const view = getView(message.sheet);
-              const pipeline = parsePipeline(message.pipeline);
-              runPipeline(view.table, pipeline);
+              const pipeline = validatedPipeline(
+                message.sheet,
+                message.pipeline,
+              );
               const target = await vscode.window.showSaveDialog({
                 defaultUri: vscode.Uri.file(
                   `${document.uri.fsPath}.pipeline.json`,
@@ -395,42 +508,42 @@ function renderHtml(
   <header><strong>ReproDataViewer</strong><span id="filename">Loading workbook…</span></header>
   <main>
     <aside id="sidebar" aria-label="Workbook information and worksheets">
-      <section class="file-info">
-        <h2>File information</h2>
+      <div class="processing-actions">
+        <button type="button" id="workbook-save" disabled>Save</button>
+      </div>
+      <details class="sidebar-section file-info" open>
+        <summary>File information</summary>
         <dl><dt>Name</dt><dd id="file-name">—</dd><dt>Size</dt><dd id="file-size">—</dd><dt>Modified</dt><dd id="file-date">—</dd></dl>
-      </section>
-      <h2>Sheets <span id="sheet-count"></span></h2>
-      <nav id="sheets" aria-label="Worksheets"></nav>
-      <h2>Tables</h2>
-      <nav id="processing-tables" aria-label="Processing tables"></nav>
-      <section id="processing" aria-labelledby="processing-heading">
-        <h2 id="processing-heading">Processing</h2>
-        <p class="processing-hint">Steps run in order, without changing the source file.</p>
+      </details>
+      <details class="sidebar-section" id="sheets-section" open>
+        <summary>Sheets <span id="sheet-count"></span></summary>
+        <nav id="sheets" aria-label="Worksheets"></nav>
+      </details>
+      <details class="sidebar-section" id="tables-section" open>
+        <summary>Tables <span id="table-count"></span><button type="button" id="table-add" aria-label="Add table" disabled>Add</button></summary>
+        <nav id="tables" aria-label="Derived tables"></nav>
+        <section id="processing" aria-label="Table operations" hidden>
         <fieldset id="pipeline-controls" disabled>
+        <div class="processing-actions">
+          <button type="button" id="pipeline-replay">Replay</button>
+          <button type="button" id="pipeline-import">Load pipeline…</button>
+          <button type="button" id="pipeline-export">Export pipeline…</button>
+        </div>
+        <p class="processing-hint">Steps run in order, without changing the source file.</p>
         <fieldset id="pipeline-visual">
+        <div id="pipeline-target"></div>
         <div id="pipeline-steps"></div>
         <div class="processing-actions">
-          <button type="button" id="pipeline-add-filter">Add row filter</button>
-          <button type="button" id="pipeline-add-columns">Select columns</button>
-          <button type="button" id="pipeline-add-pivot">Add pivot</button>
+          <button type="button" id="pipeline-add-filter">Filter</button>
+          <button type="button" id="pipeline-add-columns">Columns</button>
+          <button type="button" id="pipeline-add-pivot">Pivot</button>
         </div>
         </fieldset>
-        <details id="pipeline-json-details">
-          <summary>Edit JSON</summary>
-          <label for="pipeline-json">Versioned processing pipeline</label>
-          <textarea id="pipeline-json" rows="12" spellcheck="false"></textarea>
-          <button type="button" id="pipeline-use-json">Use JSON in editor</button>
-        </details>
-        <div class="processing-actions">
-          <button type="button" id="pipeline-apply">Apply and save locally</button>
-          <button type="button" id="pipeline-reset">Reset steps</button>
-          <button type="button" id="pipeline-import">Load JSON…</button>
-          <button type="button" id="pipeline-export">Save JSON…</button>
-        </div>
         </fieldset>
         <p id="pipeline-status" role="status" aria-live="polite"></p>
         <p id="pipeline-error" role="alert" hidden></p>
-      </section>
+        </section>
+      </details>
     </aside>
     <div id="sidebar-divider" class="divider" role="separator" aria-label="Resize worksheet panel" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="600" aria-valuenow="280" tabindex="0"></div>
     <section id="sheet-panel" aria-label="Worksheet data">
@@ -446,6 +559,8 @@ function renderHtml(
     </section>
   </main>
   <div id="context-menu" role="menu" hidden>
+    <button type="button" role="menuitem" data-action="remove-table" hidden>Remove</button>
+    <button type="button" role="menuitem" data-action="edit-cell">Edit cell…</button>
     <button type="button" role="menuitem" data-action="copy">Copy</button>
     <button type="button" role="menuitem" data-action="copy-md">Copy as Markdown</button>
     <button type="button" role="menuitem" data-action="csv">Export selection as CSV…</button>

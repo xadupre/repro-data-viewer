@@ -1,4 +1,11 @@
 import { toNumber } from "./analysis";
+import {
+  ColumnBinding,
+  Condition,
+  compileFilter,
+  compileSelection,
+  evaluateCondition,
+} from "./expressions";
 import { CellValue, Table, cell, columnLetter, createTable } from "./workbook";
 
 export type FilterOperator =
@@ -50,13 +57,37 @@ export interface PivotStep {
   aggregate: "sum" | "mean" | "count" | "min" | "max";
 }
 
-export type PipelineStep = FilterStep | ColumnsStep | PivotStep;
+export interface ExpressionStep {
+  type: "filter" | "columns";
+  enabled: boolean;
+  source: string;
+  output: StepOutput;
+  expression: string;
+  bindings?: ColumnBinding[];
+}
 
-export interface Pipeline {
+export type PipelineStep =
+  FilterStep | ColumnsStep | PivotStep | ExpressionStep;
+
+interface LegacyPipeline {
   version: 3;
   headers: { columnNames: boolean; rowLabels: boolean };
   steps: PipelineStep[];
 }
+
+export interface TableTarget {
+  source: string;
+  name: string;
+}
+
+export interface TablePipeline {
+  version: 4;
+  headers: { columnNames: boolean; rowLabels: boolean };
+  tables: TableTarget[];
+  steps: PipelineStep[];
+}
+
+export type Pipeline = LegacyPipeline | TablePipeline;
 
 const operators = new Set<string>([
   "eq",
@@ -86,7 +117,7 @@ function exactKeys(value: Record<string, unknown>, allowed: string[]): void {
 function column(value: unknown, version: number): ColumnRef {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
     return value;
-  if (version === 3 && typeof value === "string" && /^(g:|p:)/.test(value))
+  if (version >= 3 && typeof value === "string" && /^(g:|p:)/.test(value))
     return value;
   throw new Error("Invalid column reference.");
 }
@@ -101,8 +132,18 @@ function columns(value: unknown, version: number): ColumnRef[] {
 
 export function parsePipeline(input: unknown): Pipeline {
   const data = record(input);
-  exactKeys(data, ["version", "headers", "steps"]);
-  if (data.version !== 1 && data.version !== 2 && data.version !== 3)
+  exactKeys(data, [
+    "version",
+    "headers",
+    "steps",
+    ...(data.version === 4 ? ["tables"] : []),
+  ]);
+  if (
+    data.version !== 1 &&
+    data.version !== 2 &&
+    data.version !== 3 &&
+    data.version !== 4
+  )
     throw new Error("Unsupported pipeline version.");
   const version = data.version;
   const headers = record(data.headers);
@@ -143,6 +184,49 @@ export function parsePipeline(input: unknown): Pipeline {
         }
       }
       const common = version === 1 ? [] : ["source", "output"];
+      if (
+        (step.type === "filter" || step.type === "columns") &&
+        "expression" in step
+      ) {
+        if (version < 3)
+          throw new Error("Expressions require pipeline version 3 or later.");
+        exactKeys(step, [
+          "type",
+          "enabled",
+          "expression",
+          "bindings",
+          ...common,
+        ]);
+        if (typeof step.expression !== "string")
+          throw new Error("Expression must be text.");
+        const result: ExpressionStep = {
+          type: step.type,
+          enabled: step.enabled,
+          source,
+          output,
+          expression: step.expression,
+        };
+        if ("bindings" in step) {
+          if (!Array.isArray(step.bindings))
+            throw new Error("Column bindings must be an array.");
+          result.bindings = step.bindings.map((item): ColumnBinding => {
+            const binding = record(item);
+            exactKeys(binding, ["name", "column"]);
+            if (typeof binding.name !== "string" || !binding.name)
+              throw new Error("A bound column needs a name.");
+            return {
+              name: binding.name,
+              column: column(binding.column, version),
+            };
+          });
+          if (
+            new Set(result.bindings.map((binding) => binding.name)).size !==
+            result.bindings.length
+          )
+            throw new Error("Column binding names must be unique.");
+        }
+        return result;
+      }
       if (step.type === "columns") {
         exactKeys(step, ["type", "enabled", "mode", "columns", ...common]);
         if (step.mode !== "keep" && step.mode !== "exclude")
@@ -157,8 +241,8 @@ export function parsePipeline(input: unknown): Pipeline {
         };
       }
       if (step.type === "pivot") {
-        if (version !== 3)
-          throw new Error("Pivot steps require pipeline version 3.");
+        if (version < 3)
+          throw new Error("Pivot steps require pipeline version 3 or later.");
         exactKeys(step, [
           "type",
           "enabled",
@@ -236,76 +320,126 @@ export function parsePipeline(input: unknown): Pipeline {
       throw new Error(`Step ${index + 1}: ${error.message}`, { cause: error });
     }
   });
+  const options = {
+    columnNames: headers.columnNames,
+    rowLabels: headers.rowLabels,
+  };
+  if (version !== 4) return { version: 3, headers: options, steps };
+  if (!Array.isArray(data.tables))
+    throw new Error("Pipeline tables must be an array.");
+  const names = new Set([SOURCE_TABLE]);
+  const tables = data.tables.map((raw): TableTarget => {
+    const target = record(raw);
+    exactKeys(target, ["source", "name"]);
+    if (typeof target.source !== "string" || !names.has(target.source))
+      throw new Error(
+        "A table source must be the original or an earlier result.",
+      );
+    if (
+      typeof target.name !== "string" ||
+      !target.name.trim() ||
+      target.name !== target.name.trim() ||
+      names.has(target.name)
+    )
+      throw new Error("Each result table needs a non-empty, unique name.");
+    names.add(target.name);
+    return { source: target.source, name: target.name };
+  });
+  for (const step of steps)
+    if (
+      step.source === SOURCE_TABLE ||
+      !names.has(step.source) ||
+      step.output.mode !== "replace"
+    )
+      throw new Error(
+        "Operations must update a declared result table, never the original.",
+      );
   return {
-    version: 3,
-    headers: {
-      columnNames: headers.columnNames,
-      rowLabels: headers.rowLabels,
-    },
-    steps,
+    version: 4,
+    headers: options,
+    tables,
+    steps: tables.flatMap((table) =>
+      steps.filter((step) => step.source === table.name),
+    ),
   };
 }
 
-function matches(value: CellValue, step: FilterStep): boolean {
-  const empty = value === null || value === "";
-  if (step.operator === "isEmpty") return empty;
-  if (step.operator === "isNotEmpty") return !empty;
-  // Empty cells never match value comparisons, including "not equal".
-  if (empty) return false;
-  const expected = step.value;
-  const actual =
-    typeof expected === "number" && typeof value !== "boolean"
-      ? toNumber(value)
-      : value;
-  if (typeof actual !== typeof expected) return false;
-  switch (step.operator) {
-    case "eq":
-      return actual === expected;
-    case "ne":
-      return actual !== null && actual !== expected;
-    case "gt":
-      return (
-        typeof actual === "number" &&
-        typeof expected === "number" &&
-        actual > expected
-      );
-    case "ge":
-      return (
-        typeof actual === "number" &&
-        typeof expected === "number" &&
-        actual >= expected
-      );
-    case "lt":
-      return (
-        typeof actual === "number" &&
-        typeof expected === "number" &&
-        actual < expected
-      );
-    case "le":
-      return (
-        typeof actual === "number" &&
-        typeof expected === "number" &&
-        actual <= expected
-      );
-    case "contains":
-      return (
-        typeof value === "string" &&
-        typeof expected === "string" &&
-        value.includes(expected)
-      );
-    case "startsWith":
-      return (
-        typeof value === "string" &&
-        typeof expected === "string" &&
-        value.startsWith(expected)
-      );
-    case "endsWith":
-      return (
-        typeof value === "string" &&
-        typeof expected === "string" &&
-        value.endsWith(expected)
-      );
+export function tablePipeline(pipeline: Pipeline): TablePipeline {
+  if (pipeline.version === 4) return pipeline;
+  interface Chain {
+    logical: string;
+    source: Chain | null;
+    steps: PipelineStep[];
   }
+  const chains: Chain[] = [];
+  const current = new Map<string, Chain | null>([[SOURCE_TABLE, null]]);
+  const available = new Set([SOURCE_TABLE]);
+  const consumed = new Set<Chain>();
+  for (const step of pipeline.steps) {
+    if (!step.enabled && step.output.mode === "create") {
+      const existing = current.get(step.output.name);
+      if (existing) {
+        existing.steps.push(step);
+        continue;
+      }
+    }
+    if (step.enabled) {
+      if (!available.has(step.source))
+        throw new Error(`Source table "${step.source}" does not exist.`);
+      if (step.output.mode === "create") {
+        if (available.has(step.output.name))
+          throw new Error(`Table "${step.output.name}" already exists.`);
+        available.add(step.output.name);
+      }
+    }
+    if (!current.has(step.source))
+      throw new Error(`Source table "${step.source}" does not exist.`);
+    const input = current.get(step.source)!;
+    const logical =
+      step.output.mode === "create" ? step.output.name : step.source;
+    let chain = input;
+    if (step.output.mode === "create" || !chain || consumed.has(chain)) {
+      chain = { logical, source: input, steps: [] };
+      chains.push(chain);
+      if (input) consumed.add(input);
+      current.set(logical, chain);
+    }
+    chain.steps.push(step);
+  }
+  const reserved = new Set(
+    chains
+      .filter((chain) => current.get(chain.logical) === chain)
+      .map((chain) =>
+        chain.logical === SOURCE_TABLE ? "Result" : chain.logical,
+      ),
+  );
+  const used = new Set([SOURCE_TABLE]);
+  const names = new Map<Chain, string>();
+  for (const chain of chains) {
+    const final = current.get(chain.logical) === chain;
+    const base = chain.logical === SOURCE_TABLE ? "Result" : chain.logical;
+    let name = final ? base : `${base} intermediate`;
+    let suffix = 2;
+    while (used.has(name) || (!final && reserved.has(name)))
+      name = `${base} (${suffix++})`;
+    used.add(name);
+    names.set(chain, name);
+  }
+  return {
+    version: 4,
+    headers: { ...pipeline.headers },
+    tables: chains.map((chain) => ({
+      source: chain.source ? names.get(chain.source)! : SOURCE_TABLE,
+      name: names.get(chain)!,
+    })),
+    steps: chains.flatMap((chain) =>
+      chain.steps.map((step) => ({
+        ...step,
+        source: names.get(chain)!,
+        output: { mode: "replace" as const },
+      })),
+    ),
+  };
 }
 
 export interface PipelineTable {
@@ -450,7 +584,11 @@ function pivotTable(input: PipelineTable, step: PivotStep): PipelineTable {
 export function runPipelineTables(
   table: Table,
   pipeline: Pipeline,
-  onStep?: (index: number, output: PipelineTable) => void,
+  onStep?: (
+    index: number,
+    output: PipelineTable,
+    boundStep: PipelineStep,
+  ) => void,
 ): Map<string, PipelineTable> {
   const tables = new Map<string, PipelineTable>([
     [
@@ -471,7 +609,30 @@ export function runPipelineTables(
       },
     ],
   ]);
-  for (const [index, step] of pipeline.steps.entries()) {
+  const indexed = [...pipeline.steps.entries()];
+  const operations: (
+    { target: TableTarget } | { index: number; step: PipelineStep }
+  )[] =
+    pipeline.version === 4
+      ? pipeline.tables.flatMap((target) => [
+          { target },
+          ...indexed
+            .filter(([, step]) => step.source === target.name)
+            .map(([index, step]) => ({ index, step })),
+        ])
+      : indexed.map(([index, step]) => ({ index, step }));
+  for (const operation of operations) {
+    if ("target" in operation) {
+      const { name, source } = operation.target;
+      const input = tables.get(source);
+      if (!input || tables.has(name))
+        throw new Error(
+          `Invalid result table "${name}" or source "${source}".`,
+        );
+      tables.set(name, input);
+      continue;
+    }
+    const { index, step } = operation;
     if (!step.enabled) continue;
     const input = tables.get(step.source);
     if (!input)
@@ -483,12 +644,61 @@ export function runPipelineTables(
         `Step ${index + 1}: table "${step.output.name}" already exists.`,
       );
     let { rows, columns } = input;
+    let resolved:
+      ColumnsStep | PivotStep | { type: "filter"; condition: Condition };
+    let boundStep = step;
+    if ("expression" in step) {
+      try {
+        const schema = pipelineColumns(input);
+        if (step.type === "filter") {
+          const compiled = compileFilter(
+            step.expression,
+            schema,
+            step.bindings,
+          );
+          boundStep = { ...step, bindings: compiled.bindings };
+          resolved = { type: "filter", condition: compiled.condition };
+        } else {
+          const compiled = compileSelection(
+            step.expression,
+            schema,
+            step.bindings,
+          );
+          boundStep = { ...step, bindings: compiled.bindings };
+          resolved = {
+            type: "columns",
+            enabled: step.enabled,
+            source: step.source,
+            output: step.output,
+            mode: compiled.mode,
+            columns: compiled.columns,
+          };
+        }
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new Error(`Step ${index + 1}: ${error.message}`, {
+          cause: error,
+        });
+      }
+    } else if (step.type === "filter")
+      resolved = {
+        type: "filter",
+        condition: {
+          type: "comparison",
+          column: step.column,
+          operator: step.operator,
+          ...(step.value === undefined ? {} : { value: step.value }),
+        },
+      };
+    else resolved = step;
     const referenced =
-      step.type === "filter"
-        ? [step.column]
-        : step.type === "columns"
-          ? step.columns
-          : [...step.groupBy, step.pivotColumn, step.valueColumn];
+      resolved.type === "filter"
+        ? "column" in step
+          ? [step.column]
+          : []
+        : resolved.type === "columns"
+          ? resolved.columns
+          : [...resolved.groupBy, resolved.pivotColumn, resolved.valueColumn];
     const available = new Set(columns);
     for (const source of referenced) {
       if (!input.indices.has(source))
@@ -501,13 +711,13 @@ export function runPipelineTables(
         );
     }
     let result: PipelineTable;
-    if (step.type === "pivot") {
-      result = pivotTable(input, step);
-    } else if (step.type === "columns") {
-      const selected = new Set(step.columns);
+    if (resolved.type === "pivot") {
+      result = pivotTable(input, resolved);
+    } else if (resolved.type === "columns") {
+      const selected = new Set(resolved.columns);
       columns =
-        step.mode === "keep"
-          ? [...step.columns]
+        resolved.mode === "keep"
+          ? [...resolved.columns]
           : columns.filter((source) => !selected.has(source));
       result = { ...input, columns };
     } else {
@@ -518,9 +728,8 @@ export function runPipelineTables(
       for (let index = 0; index < count; index++) {
         const source = rows ? rows[index]! : index + offset;
         if (
-          matches(
-            cell(input.data, source, input.indices.get(step.column)!),
-            step,
+          evaluateCondition(resolved.condition, (ref) =>
+            cell(input.data, source, input.indices.get(ref)!),
           )
         )
           kept.push(source);
@@ -532,7 +741,7 @@ export function runPipelineTables(
       step.output.mode === "create" ? step.output.name : step.source,
       result,
     );
-    onStep?.(index, result);
+    onStep?.(index, result, boundStep);
   }
   return tables;
 }

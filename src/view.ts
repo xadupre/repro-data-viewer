@@ -1,5 +1,6 @@
 import { toNumber } from "./analysis";
 import {
+  ColumnRef,
   Pipeline,
   PipelineColumn,
   PipelineTable,
@@ -74,6 +75,8 @@ export class SheetView {
   private activeTable = SOURCE_TABLE;
   private pipelineTables = new Map<string, PipelineTable>();
   private activeData: Table;
+  private workingTable: Table;
+  private resultEdits = false;
   private activeColumnNames = false;
   private activeRowLabels = false;
   private activePivot = false;
@@ -89,6 +92,7 @@ export class SheetView {
     options?: ViewOptions,
   ) {
     this.activeData = table;
+    this.workingTable = table;
     this.configure(options ?? this.pipeline.headers);
   }
 
@@ -119,18 +123,109 @@ export class SheetView {
     return parsePipeline(this.pipeline);
   }
 
-  setPipeline(input: unknown): void {
+  hasResultEdits(): boolean {
+    return this.resultEdits;
+  }
+
+  editCell(row: number, column: number, value: unknown, version: number): void {
+    if (version !== this.version)
+      throw new Error(
+        "The view changed. Select the cell again before editing.",
+      );
+    if (
+      !Number.isSafeInteger(row) ||
+      row < 0 ||
+      row >= this.rowCount ||
+      !Number.isSafeInteger(column) ||
+      column < 0 ||
+      column >= this.columnCount
+    )
+      throw new Error("Invalid cell coordinates.");
+    if (
+      value !== null &&
+      typeof value !== "string" &&
+      typeof value !== "boolean" &&
+      !(typeof value === "number" && Number.isFinite(value))
+    )
+      throw new Error(
+        "A cell must contain text, a finite number, a boolean or null.",
+      );
+    const sourceRow = this.sheetRow(row);
+    const sourceColumn = this.sheetColumn(column);
+    const data = { ...this.activeData, rows: [...this.activeData.rows] };
+    const values = [...(data.rows[sourceRow] ?? [])];
+    values[sourceColumn] = value;
+    data.rows[sourceRow] = values;
+    if (
+      this.activeTable === SOURCE_TABLE &&
+      this.activeData === this.workingTable
+    )
+      this.workingTable = data;
+    else this.resultEdits = true;
+    const result = this.pipelineTables.get(this.activeTable)!;
+    this.pipelineTables.set(this.activeTable, { ...result, data });
+    const keys = this.sortKeys;
+    this.setTable(this.activeTable);
+    this.sortKeys = keys;
+    this.applySort();
+  }
+
+  exportTable(name: string): Table {
+    const result = this.pipelineTables.get(name);
+    if (!result) throw new Error(`Table "${name}" does not exist.`);
+    let indices = result.columns.map((ref) => result.indices.get(ref)!);
+    if (result.rowLabels && indices.includes(0))
+      indices = [0, ...indices.filter((column) => column !== 0)];
+    const offset = result.columnNames && result.data.rows.length ? 1 : 0;
+    const count =
+      result.rows?.length ?? Math.max(0, result.data.rows.length - offset);
+    const rows: CellValue[][] = [];
+    if (offset)
+      rows.push(indices.map((column) => cell(result.data, 0, column)));
+    for (let row = 0; row < count; row++) {
+      const source =
+        name === this.activeTable
+          ? this.sheetRow(row)
+          : (result.rows?.[row] ?? row + offset);
+      rows.push(indices.map((column) => cell(result.data, source, column)));
+    }
+    return {
+      name: name === SOURCE_TABLE ? this.table.name : name,
+      rows,
+      columnCount: indices.length,
+    };
+  }
+
+  private evaluatePipeline(input: unknown) {
     const pipeline = parsePipeline(input);
     const previews: (PipelineColumn[] | null)[] = pipeline.steps.map(
       () => null,
     );
-    const results = runPipelineTables(this.table, pipeline, (index, output) => {
-      if (pipeline.steps[index]?.type === "pivot")
-        previews[index] = pipelineColumns(output);
-    });
+    const results = runPipelineTables(
+      this.workingTable,
+      pipeline,
+      (index, output, boundStep) => {
+        pipeline.steps[index] = boundStep;
+        if (
+          boundStep.type === "pivot" ||
+          (boundStep.type === "columns" && "expression" in boundStep)
+        )
+          previews[index] = pipelineColumns(output);
+      },
+    );
+    return { pipeline, results, previews };
+  }
+
+  validatePipeline(input: unknown): Pipeline {
+    return this.evaluatePipeline(input).pipeline;
+  }
+
+  setPipeline(input: unknown): void {
+    const { pipeline, results, previews } = this.evaluatePipeline(input);
     this.pipeline = pipeline;
     this.pipelineTables = results;
     this.stepColumns = previews;
+    this.resultEdits = false;
     this.setTable(
       results.has(this.activeTable) ? this.activeTable : SOURCE_TABLE,
     );
@@ -152,7 +247,7 @@ export class SheetView {
     return this.activePivot;
   }
 
-  pivotPreviews(): (PipelineColumn[] | null)[] {
+  stepPreviews(): (PipelineColumn[] | null)[] {
     return this.stepColumns;
   }
 
@@ -194,7 +289,15 @@ export class SheetView {
         letter: columnLetter(sheetColumn),
       });
     }
+
     return titles;
+  }
+
+  columnReferences(): ColumnRef[] {
+    const result = this.pipelineTables.get(this.activeTable)!;
+    return result.columns.filter(
+      (ref) => !this.columnOffset || result.indices.get(ref) !== 0,
+    );
   }
 
   sourceTitles(): (ColumnTitle & { source: number })[] {

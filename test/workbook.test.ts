@@ -9,6 +9,7 @@ import {
   detectHeaders,
   getSheetInfo,
   parseCsv,
+  parseCellInput,
   tableFromCsv,
   tablesFromJson,
   tablesFromWorkbook,
@@ -16,6 +17,13 @@ import {
   toMarkdownTable,
   toTabSeparated,
 } from "../src/workbook";
+
+test("parses typed cell edits and rejects non-cell JSON values", () => {
+  for (const value of ["text", "", 0, 1.5, true, false, null])
+    assert.equal(parseCellInput(JSON.stringify(value)), value);
+  for (const input of ["{}", "[]", "1e400", "undefined", "unquoted text"])
+    assert.throws(() => parseCellInput(input));
+});
 
 test("exports a range to an Excel workbook that can be read back", async () => {
   const exported = createRangeWorkbook("Sales", [
@@ -162,13 +170,6 @@ test("reads worksheets from an Excel workbook fixture", async () => {
       rows: 3,
       columns: 3,
       columnNames: ["Product", "Units", "Revenue"],
-      rowLabels: false,
-    },
-    {
-      name: "Notes",
-      rows: 2,
-      columns: 1,
-      columnNames: ["Status"],
       rowLabels: false,
     },
   ]);

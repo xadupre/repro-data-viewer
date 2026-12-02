@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- Add editable, ordered row-filter and column-selection pipelines in the left
-  panel, with visual and JSON editors, local workspace persistence, and
-  explicit JSON save/load.
-- Let each step update a chosen table or create a named derived table.
-- Add pivot steps with sum, mean, count, minimum and maximum aggregations.
+- Add per-table processing chains with filters, column selections and pivots,
+  safe text expressions, workspace persistence and JSON import/export.
+- Separate sheets and derived tables in the sidebar, with one Source/Result
+  pair per table and collapsible steps. Processing preserves source data.
+- Allow cell edits in the viewer, removing displayed sheets or tables, and
+  saving visible data to a new Excel workbook.
 
 ## 0.1.0
 

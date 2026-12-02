@@ -9,6 +9,7 @@ import {
   parsePipeline,
   runPipeline,
   runPipelineTables,
+  tablePipeline,
 } from "../src/pipeline";
 import { PipelineStore } from "../src/pipeline-store";
 import { createTable } from "../src/workbook";
@@ -70,6 +71,209 @@ test("runs ordered filters and column projections on source indices", () => {
       ),
     /does not exist/,
   );
+});
+
+test("a table has one result for its whole operation chain and retains its source", () => {
+  const table = createTable("data", [
+    ["name", "score"],
+    ["A", 2],
+    ["B", 3],
+  ]);
+  const recipe = parsePipeline({
+    version: 4,
+    headers: { columnNames: true, rowLabels: false },
+    tables: [{ source: SOURCE_TABLE, name: "result" }],
+    steps: [
+      {
+        type: "filter",
+        source: "result",
+        output: { mode: "replace" },
+        enabled: false,
+        expression: "score > 10",
+      },
+      {
+        type: "filter",
+        source: "result",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score > 2",
+      },
+      {
+        type: "columns",
+        source: "result",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "name",
+      },
+    ],
+  });
+  const results = runPipelineTables(table, recipe);
+  assert.deepEqual([...results.keys()], [SOURCE_TABLE, "result"]);
+  assert.equal(results.get(SOURCE_TABLE)!.rows, null);
+  assert.deepEqual(results.get(SOURCE_TABLE)!.columns, [0, 1]);
+  assert.deepEqual([...results.get("result")!.rows!], [2]);
+  assert.deepEqual(results.get("result")!.columns, [0]);
+  recipe.steps = recipe.steps.map((step) => ({ ...step, enabled: false }));
+  const unchanged = runPipelineTables(table, recipe);
+  assert.deepEqual(unchanged.get("result"), unchanged.get(SOURCE_TABLE));
+});
+
+test("empty table chains can use earlier results without modifying those results", () => {
+  const table = createTable("data", [["score"], [2], [3]]);
+  const recipe = parsePipeline({
+    version: 4,
+    headers: { columnNames: true, rowLabels: false },
+    tables: [
+      { source: SOURCE_TABLE, name: "copy" },
+      { source: "copy", name: "filtered" },
+    ],
+    steps: [
+      {
+        type: "filter",
+        source: "filtered",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score > 2",
+      },
+    ],
+  });
+  const results = runPipelineTables(table, recipe);
+  assert.equal(results.get("copy")!.rows, null);
+  assert.deepEqual([...results.get("filtered")!.rows!], [2]);
+  assert.throws(
+    () =>
+      parsePipeline({ ...recipe, tables: [{ source: "copy", name: "copy" }] }),
+    /earlier result/,
+  );
+  assert.throws(
+    () =>
+      parsePipeline({
+        ...recipe,
+        steps: [{ ...recipe.steps[0], source: SOURCE_TABLE }],
+      }),
+    /never the original/,
+  );
+  assert.throws(
+    () =>
+      parsePipeline({
+        ...recipe,
+        tables: [{ source: SOURCE_TABLE, name: "" }],
+      }),
+    /non-empty/,
+  );
+});
+
+test("groups each table's operations before evaluating dependent results", () => {
+  const recipe = parsePipeline({
+    version: 4,
+    headers: { columnNames: true, rowLabels: false },
+    tables: [
+      { source: SOURCE_TABLE, name: "parent" },
+      { source: "parent", name: "child" },
+    ],
+    steps: [
+      {
+        type: "columns",
+        source: "child",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "name",
+      },
+      {
+        type: "filter",
+        source: "parent",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score > 2",
+      },
+    ],
+  });
+  assert.deepEqual(
+    recipe.steps.map((step) => step.source),
+    ["parent", "child"],
+  );
+  const result = runPipelineTables(
+    createTable("data", [
+      ["name", "score"],
+      ["A", 1],
+      ["B", 3],
+    ]),
+    recipe,
+  );
+  assert.deepEqual([...result.get("child")!.rows!], [2]);
+  assert.deepEqual(result.get("child")!.columns, [0]);
+});
+
+test("migrates legacy branches while keeping their source snapshots and the original", () => {
+  const table = createTable("data", [["score"], [1], [2], [3]]);
+  const legacy = parsePipeline({
+    version: 3,
+    headers: { columnNames: true, rowLabels: false },
+    steps: [
+      {
+        type: "filter",
+        source: SOURCE_TABLE,
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score >= 2",
+      },
+      {
+        type: "columns",
+        source: SOURCE_TABLE,
+        output: { mode: "create", name: "snapshot" },
+        enabled: true,
+        expression: "*",
+      },
+      {
+        type: "filter",
+        source: SOURCE_TABLE,
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score >= 3",
+      },
+    ],
+  });
+  const migrated = parsePipeline(tablePipeline(legacy));
+  const results = runPipelineTables(table, migrated);
+  assert.equal(results.get(SOURCE_TABLE)!.rows, null);
+  assert.deepEqual([...results.get("snapshot")!.rows!], [2, 3]);
+  assert.deepEqual([...results.get("Result")!.rows!], [3]);
+  assert.equal(JSON.stringify(table.rows), '[["score"],[1],[2],[3]]');
+});
+
+test("migrating a disabled duplicate creation keeps the existing result data", () => {
+  const legacy = parsePipeline({
+    version: 3,
+    headers: { columnNames: true, rowLabels: false },
+    steps: [
+      {
+        type: "filter",
+        source: SOURCE_TABLE,
+        output: { mode: "create", name: "result" },
+        enabled: true,
+        expression: "score > 1",
+      },
+      {
+        type: "filter",
+        source: SOURCE_TABLE,
+        output: { mode: "create", name: "result" },
+        enabled: false,
+        expression: "score < 1",
+      },
+      {
+        type: "filter",
+        source: "result",
+        output: { mode: "replace" },
+        enabled: true,
+        expression: "score < 3",
+      },
+    ],
+  });
+  const results = runPipelineTables(
+    createTable("data", [["score"], [1], [2], [3]]),
+    tablePipeline(legacy),
+  );
+  assert.deepEqual([...results.get("result")!.rows!], [2]);
 });
 
 test("branches from named tables without changing other tables", () => {
@@ -150,7 +354,8 @@ test("branches from named tables without changing other tables", () => {
   assert.throws(() => runPipelineTables(table, duplicate), /already exists/);
   const missingColumn = structuredClone(recipe);
   const last = missingColumn.steps[4]!;
-  if (last.type !== "filter") throw new Error("Expected filter");
+  if (last.type !== "filter" || "expression" in last)
+    throw new Error("Expected predicate filter");
   last.column = 1;
   assert.throws(() => runPipelineTables(table, missingColumn), /removed/);
 });

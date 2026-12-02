@@ -76,18 +76,68 @@ converted to numbers.
 
 ## Processing pipelines
 
-The **Processing** section in the left panel builds a reusable chain for each
-file and worksheet. Add row filters, steps that keep/exclude columns, or
-pivots.
-Each step selects a source table and either updates it or creates another
-named table. Created tables appear under **Tables** in the left panel, and
-later steps can use any table already created. Each step can be edited,
-disabled, moved up/down or removed. Steps run in order: a later step cannot
-use a table not yet created or a column removed from its source table.
-**Apply and save locally** updates the grid and stores the chain in VS Code's
-workspace state. Applied chains are restored when the same file and sheet
-are reopened in that workspace; unapplied drafts are not persisted.
-**Reset steps** clears the draft; apply it to restore all rows and columns.
+The left panel separates **Sheets** (from the file) from derived **Tables**.
+Click **Add** next to Tables to create a result from the selected sheet or table
+and reveal its operation editor. Select an existing table to edit its chain;
+selecting a sheet hides the editor. Add row filters, column selections or pivots.
+Steps can be expanded/collapsed, edited, disabled, moved up/down or removed.
+Collapsed steps show the beginning of their expression (or pivot settings),
+with the full description on hover; previews update as you edit.
+Field labels and their inputs share one line. File information, Sheets and
+Tables can each be collapsed independently.
+**Source** and **Result** appear once, side by side, before the operations.
+Each result table has its own ordered list of operations, all applied to that
+single result. Choose a source and a unique, non-empty result name; the source
+is retained, even if all operations are disabled or removed.
+A single **Tables** list contains worksheets and derived
+tables; **Original file** marks entries from the file, and derived entries
+identify their original worksheet. Select a result to edit its operations.
+An earlier result in that worksheet can also be the source of another result.
+Steps run in order: a later step cannot use a column removed by an earlier step.
+**Replay**, at the top of the table editor, executes the chain, updates the grid and
+stores the chain in VS Code's workspace state. It recomputes results from their
+sources without overwriting the loaded originals. Executed chains are restored when
+the same file and sheet are reopened; unexecuted drafts are not persisted.
+Each step has a small **Remove** button, including when collapsed.
+
+**Save**, at the top of the sidebar, writes all tables and sheets currently
+listed in the viewer to a new Excel workbook, with their displayed values,
+headers and current sort order. It does not save unapplied edits or overwrite
+the source file. Right-click a table or sheet and choose **Remove** to remove
+it from the viewer and subsequent saves without changing the source file or
+removing tables derived from it. These removals last until the viewer is closed.
+
+Right-click a data cell and choose **Edit cell…** to change its value in the
+viewer. Enter text in double quotes, a number, `true`, `false` or `null`.
+Edits follow the clicked cell through sorting and are included in copies and
+saved workbooks, without changing the source file. In-memory source edits
+are used on Replay. Replaying asks for confirmation before replacing manual
+edits to result tables. Cell edits are not persisted in processing JSON or
+workspace state; use **Save** to keep their values in a new workbook.
+
+Row filters have a single expression field, for example
+`Units >= 10 AND Product != "Pen"`. Focus that field and click a grid column
+header to insert its name at the cursor. Comparisons support `=`, `!=`, `>`,
+`>=`, `<`, `<=`; combine them with `AND`, `OR`, `NOT` and parentheses (`&&`,
+`||`, `!` and `==` are also accepted). Use `CONTAINS`, `STARTSWITH`, `ENDSWITH`
+for text, and `IS EMPTY` / `IS NOT EMPTY` for empty cells (`NULL` is an alias
+for `EMPTY`). Values are quoted text, numbers or `true`/`false`; column names
+are case-sensitive. Quote names containing spaces or punctuation with
+backticks; double an embedded backtick to escape it. Clicks do this for you.
+
+Column selections also have one text field. Click headers to insert
+comma-separated column names, or type them in the desired order:
+`Product, Revenue`. `*` keeps all columns, `* EXCEPT Units, Active` excludes
+columns, and `NONE` keeps none. Replay a selection before adding steps that
+use its result columns.
+
+**Replay** validates syntax and column references before
+executing; invalid expressions leave the last valid grid unchanged.
+Expressions are parsed by the extension, never executed as JavaScript.
+Applied expressions store name-to-column bindings so projections or pivot
+category reordering cannot silently retarget them. Ambiguous names can use
+`col(0)` for a zero-based original column or `col("p:[1,30]")` for a generated
+reference; clicking an ambiguous header inserts this explicit form.
 
 Sorting happens after processing. Selection, copies, data exports and
 statistics use the processed view. For filtered or projected tables, cell
@@ -95,47 +145,45 @@ references still point to the source; pivot tables have their own coordinates.
 Processing does not modify the source file. Sorting is a view option, not a
 saved processing step.
 
-**Edit JSON** exposes the same versioned representation. After editing,
-**Use JSON in editor** validates the draft and updates the forms without
-changing the grid; **Apply and save locally** can also apply JSON directly.
-**Save JSON** saves the draft to a separate file without applying it;
-**Load JSON** applies a saved chain and stores it locally.
+**Export pipeline** saves the draft to a separate JSON file without applying it;
+**Load pipeline** applies a saved chain and stores it locally.
+JSON can be edited in a regular text editor, not in the table editor.
 Invalid chains report an error and leave the last valid grid unchanged.
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "headers": { "columnNames": true, "rowLabels": false },
+  "tables": [{ "source": "$source", "name": "filtered" }],
   "steps": [
     {
       "type": "filter",
       "enabled": true,
-      "source": "$source",
-      "output": { "mode": "create", "name": "filtered" },
-      "column": 1,
-      "operator": "ge",
-      "value": 20
+      "source": "filtered",
+      "output": { "mode": "replace" },
+      "expression": "Units >= 20"
     },
     {
       "type": "columns",
       "enabled": true,
       "source": "filtered",
       "output": { "mode": "replace" },
-      "mode": "keep",
-      "columns": [0, 2]
+      "expression": "Product, Revenue"
     }
   ]
 }
 ```
 
 Original column references are zero-based **source** indices, unaffected by
-previous projections. `$source` identifies the base table; `replace` updates that
-step's selected table without modifying the source file, while `create`
-branches into a uniquely named table and leaves the selected table unchanged.
-The branch reflects its source at that step; later edits to either table do
-not affect the other. Version 1 and 2 JSON pipelines remain importable and are
-migrated to version 3.
+previous projections. `$source` identifies the base table. Version 4 declares
+each result and its source once in `tables`; steps update only their declared
+result, never `$source`. Results are evaluated in declaration order, with
+operations for each result in step order. Versions 1, 2 and 3 remain importable
+and are migrated to version 4. Legacy branches retain their source snapshots;
+intermediate result tables are retained when necessary to preserve those values.
 
+The older structured filter (`column`, `operator`, `value`) and column
+selection (`mode`, `columns`) forms remain supported in JSON.
 A `keep` step also defines column order. Header settings are
 part of the chain; the first row is excluded from filtering when used as
 column names. The first column can be used as row labels only while it is
@@ -146,7 +194,8 @@ Filter operators are `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `contains`,
 case-sensitive. Numeric comparisons accept numeric text as in statistics;
 boolean comparisons require booleans. Null and empty-string cells only match
 the explicit empty/non-empty operators, not value comparisons (including
-`ne`). Whitespace-only text is not an empty cell. Empty-cell filters have no
+`ne`); `NOT` negates the predicate, so `NOT Units = 1` also includes empty
+cells. Whitespace-only text is not an empty cell. Structured empty-cell filters have no
 `value`; ordered comparisons require a number, and text filters require text.
 
 The representation is independent of the UI and execution engine, to allow
@@ -154,7 +203,7 @@ future SQL or ONNX exporters. Those exporters are not implemented yet.
 
 ### Pivot
 
-**Add pivot** groups rows by zero or more columns and turns distinct values of
+**Pivot** groups rows by zero or more columns and turns distinct values of
 the pivot column into result columns. Choose a value column and an aggregation:
 sum, mean, count, minimum or maximum. Sum, mean, minimum and maximum accept
 numeric cells and numeric text, ignoring other values. Count counts non-empty
@@ -163,7 +212,7 @@ combination with no non-empty values has count zero. Category values retain
 their types, so the number `1` and the text `"1"` are different columns.
 Categories and groups appear in their first-seen order.
 
-The pivot can update its source table or create a separate table. Apply it
+The pivot updates the chain's result table, leaving its source unchanged. Replay it
 before adding a step that uses its generated columns. Pivot columns have
 stable, typed identifiers in the JSON rather than positional indices; if a
 referenced category disappears, the pipeline reports an error instead of
