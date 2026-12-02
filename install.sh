@@ -5,7 +5,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd -- "$ROOT"
 
 if ! command -v npm > /dev/null 2>&1; then
-    printf '%s\n' 'npm was not found. Install Node.js 22+ and npm first.' >&2
+    printf '%s\n' 'npm was not found. Install Node.js 22.13+ in the 22.x series or Node.js 24+, and npm first.' >&2
     exit 1
 fi
 
