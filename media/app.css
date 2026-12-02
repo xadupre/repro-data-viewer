@@ -46,12 +46,27 @@ main {
   max-width: 600px;
   flex: 0 0 auto;
   overflow-y: auto;
-  padding: 14px;
+  padding: 10px;
 }
 
-.file-info {
-  padding-bottom: 14px;
+.sidebar-section {
+  padding: 8px 0;
   border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.sidebar-section > summary {
+  cursor: pointer;
+  font-size: 0.95em;
+  font-weight: 600;
+}
+
+.sidebar-section[open] > summary {
+  margin-bottom: 6px;
+}
+
+.sidebar-section > summary:focus-visible,
+.pipeline-step > summary:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
 }
 
 h2 {
@@ -63,7 +78,7 @@ h2 {
 dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 6px 12px;
+  gap: 3px 8px;
   margin: 0;
   font-size: 0.9em;
 }
@@ -77,31 +92,214 @@ dd {
   overflow-wrap: anywhere;
 }
 
-#sidebar > h2 {
-  margin-top: 14px;
-}
-
 #sheet-count,
 #dimensions {
   color: var(--vscode-descriptionForeground);
   font-size: 0.88em;
 }
 
-#sheets {
+#sheets,
+#tables {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.sheet-button {
+#tables-section > summary > button {
+  margin-left: 8px;
+}
+
+#processing {
+  margin-top: 6px;
+  border-bottom: 0;
+}
+
+#processing[hidden] {
+  display: none;
+}
+
+.processing-hint,
+#pipeline-status {
+  margin: 4px 0;
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+#pipeline-controls,
+#pipeline-visual {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.pipeline-step {
+  margin: 6px 0;
+  padding: 5px;
+  min-width: 0;
+  border: 1px solid var(--vscode-panel-border);
+}
+
+.pipeline-step > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style-position: inside;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pipeline-step > summary::before {
+  content: ">";
+  flex: 0 0 auto;
+}
+
+.pipeline-step[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.pipeline-step > summary > span:first-child,
+.pipeline-step-remove {
+  flex: 0 0 auto;
+}
+
+.pipeline-step-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--vscode-descriptionForeground);
+}
+
+.processing-target {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.processing-field {
+  display: grid;
+  grid-template-columns: minmax(0, 5.5em) minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+  min-width: 0;
+}
+
+.processing-target .processing-field {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px;
+}
+
+.table-origin {
+  max-width: 50%;
+  white-space: nowrap;
+  opacity: 0.75;
+  font-size: 0.85em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#processing label {
+  margin: 0;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+.processing-field:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#processing input:not([type="checkbox"]),
+#processing select,
+#processing textarea {
   width: 100%;
-  padding: 6px 8px;
+  min-width: 0;
+  padding: 4px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+}
+
+#processing textarea {
+  resize: vertical;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 0.85em;
+}
+
+#processing button,
+#workbook-save,
+#table-add {
+  padding: 2px 4px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 1px solid
+    var(--vscode-panel-border, var(--vscode-descriptionForeground));
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+#processing button:hover:not(:disabled),
+#workbook-save:hover:not(:disabled),
+#table-add:hover:not(:disabled) {
+  color: var(--vscode-foreground);
+  background: var(--vscode-list-hoverBackground);
+}
+
+#processing button:disabled,
+#workbook-save:disabled,
+#table-add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#processing :is(button, input, select, textarea):focus-visible,
+#workbook-save:focus-visible,
+#table-add:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.processing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 5px 0;
+}
+
+#pipeline-error {
+  color: var(--vscode-errorForeground);
+  overflow-wrap: anywhere;
+}
+
+.sheet-button {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
   border: 0;
   border-radius: 2px;
   text-align: left;
   color: var(--vscode-foreground);
   background: transparent;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-button > span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -246,6 +444,10 @@ thead th:first-child {
 }
 
 #context-menu[hidden] {
+  display: none;
+}
+
+#context-menu > [hidden] {
   display: none;
 }
 

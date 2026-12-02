@@ -1,5 +1,14 @@
 # Changelogs
 
+## Unreleased
+
+- Add per-table processing chains with filters, column selections and pivots,
+  safe text expressions, workspace persistence and JSON import/export.
+- Separate sheets and derived tables in the sidebar, with one Source/Result
+  pair per table and collapsible steps. Processing preserves source data.
+- Allow cell edits in the viewer, removing displayed sheets or tables, and
+  saving visible data to a new Excel workbook.
+
 ## 0.1.0
 
 - [#1](https://github.com/xadupre/repro-data-viewer/pull/1): export a selection

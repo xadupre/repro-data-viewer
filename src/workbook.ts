@@ -2,6 +2,20 @@ import ExcelJS from "exceljs";
 
 export type CellValue = string | number | boolean | null;
 
+export function parseCellInput(text: string): CellValue {
+  const value: unknown = JSON.parse(text);
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  )
+    return value;
+  throw new Error(
+    "Enter text in double quotes, a finite number, true, false or null.",
+  );
+}
+
 /** A worksheet loaded in memory as plain values, cheaper than ExcelJS cells. */
 export interface Table {
   name: string;
@@ -32,6 +46,18 @@ export function createTable(name: string, rows: CellValue[][]): Table {
   for (const row of rows)
     if (row.length > columnCount) columnCount = row.length;
   return { name, rows, columnCount };
+}
+
+export function createTablesWorkbook(tables: Table[]): ExcelJS.Workbook {
+  if (!tables.length) throw new Error("No visible tables to save.");
+  const names = uniqueSheetNames(
+    tables.map((table) => safeSheetName(table.name, "Table")),
+  );
+  const workbook = new ExcelJS.Workbook();
+  tables.forEach((table, index) => {
+    workbook.addWorksheet(names[index]!).addRows(table.rows);
+  });
+  return workbook;
 }
 
 export function tablesFromWorkbook(workbook: ExcelJS.Workbook): Table[] {
