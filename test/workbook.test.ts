@@ -107,6 +107,48 @@ test("converts JSON records, arrays and objects of arrays to tables", () => {
   assert.throws(() => tablesFromJson("bad", "{"), SyntaxError);
 });
 
+test("keeps literal JSON dots and backslashes distinct from nested paths", () => {
+  const [table] = tablesFromJson(
+    "records",
+    JSON.stringify([
+      { "a.b": 1, a: { b: 2 }, "a\\b": 3, "a\\.b": 4 },
+      { a: { b: 5 }, "a.b": 6 },
+    ]),
+  );
+  assert.deepEqual(table!.rows, [
+    ["a\\.b", "a.b", "a\\\\b", "a\\\\\\.b"],
+    [1, 2, 3, 4],
+    [6, 5, null, null],
+  ]);
+  assert.deepEqual(getSheetInfo([table!])[0]!.columnNames, table!.rows[0]);
+});
+
+test("assigns unique Excel-compatible sheet names to JSON arrays", () => {
+  const prefix = "x".repeat(31);
+  const tables = tablesFromJson(
+    "source",
+    JSON.stringify({
+      "a/b": [1],
+      "a?b": [2],
+      "a_b (2)": [3],
+      A_B: [4],
+      [prefix + "a"]: [5],
+      [prefix + "b"]: [6],
+    }),
+  );
+  assert.deepEqual(
+    tables.map(({ name }) => name),
+    ["a_b", "a_b (3)", "a_b (2)", "A_B (4)", prefix, "x".repeat(27) + " (2)"],
+  );
+  assert.deepEqual(
+    tables.map(({ rows }) => rows[1]![0]),
+    [1, 2, 3, 4, 5, 6],
+  );
+  const workbook = new ExcelJS.Workbook();
+  for (const table of tables) workbook.addWorksheet(table.name);
+  assert.equal(workbook.worksheets.length, tables.length);
+});
+
 test("reads worksheets from an Excel workbook fixture", async () => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(

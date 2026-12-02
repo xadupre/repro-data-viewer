@@ -304,7 +304,7 @@ function flattenRecord(
   target: Map<string, CellValue>,
 ): void {
   for (const [key, value] of Object.entries(record)) {
-    const name = prefix + key;
+    const name = prefix + key.replaceAll("\\", "\\\\").replaceAll(".", "\\.");
     if (isRecord(value) && Object.keys(value).length > 0)
       flattenRecord(value, `${name}.`, target);
     else target.set(name, jsonCell(value));
@@ -333,6 +333,26 @@ function rowsFromJsonArray(items: unknown[]): CellValue[][] {
   return [["value"], ...items.map((item) => [jsonCell(item)])];
 }
 
+function uniqueSheetNames(names: string[]): string[] {
+  const reserved = new Set(names.map((name) => name.toLowerCase()));
+  const used = new Set<string>();
+  return names.map((name) => {
+    let unique = name;
+    if (used.has(unique.toLowerCase())) {
+      let index = 2;
+      do {
+        const suffix = ` (${index++})`;
+        unique = name.slice(0, 31 - suffix.length).trimEnd() + suffix;
+      } while (
+        used.has(unique.toLowerCase()) ||
+        reserved.has(unique.toLowerCase())
+      );
+    }
+    used.add(unique.toLowerCase());
+    return unique;
+  });
+}
+
 /**
  * Converts JSON into tables: an array becomes one table (objects give one row
  * each, with one column per key), an object whose values are all arrays gives
@@ -348,13 +368,14 @@ export function tablesFromJson(sheetName: string, text: string): Table[] {
     if (
       entries.length > 0 &&
       entries.every(([, value]) => Array.isArray(value))
-    )
-      return entries.map(([key, value]) =>
-        createTable(
-          safeSheetName(key, name),
-          rowsFromJsonArray(value as unknown[]),
-        ),
+    ) {
+      const names = uniqueSheetNames(
+        entries.map(([key]) => safeSheetName(key, name)),
       );
+      return entries.map(([, value], index) =>
+        createTable(names[index]!, rowsFromJsonArray(value as unknown[])),
+      );
+    }
     return [createTable(name, rowsFromJsonArray([data]))];
   }
   return [createTable(name, rowsFromJsonArray([data]))];

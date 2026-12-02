@@ -10,7 +10,9 @@ Supported formats: `.xlsx`, `.csv` (UTF-8; comma, semicolon, tab or pipe
 delimiter detected automatically) and `.json`. A JSON array of objects gives
 one row per object and one column per key; nested objects are flattened into
 dotted column names (`a.b`) and nested arrays are shown as JSON text. A JSON
-object whose values are all arrays gives one sheet per key.
+key containing a dot or backslash is escaped (`\.` or `\\`) to distinguish it
+from nested paths. An object whose values are all arrays gives one sheet per
+key; sheet names that collide after normalization receive a numeric suffix.
 
 ## Install and run
 
