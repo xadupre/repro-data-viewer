@@ -1,7 +1,7 @@
 {
   "name": "reprodataviewer",
   "displayName": "ReproDataViewer",
-  "description": "Open Excel workbooks and CSV files in VS Code with a virtualized sheet viewer.",
+  "description": "Open Excel workbooks, CSV and JSON files in VS Code with a virtualized sheet viewer.",
   "version": "0.1.0",
   "publisher": "xadupre",
   "license": "MIT",
@@ -31,7 +31,7 @@
       "explorer/context": [
         {
           "command": "excelSheetViewer.open",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(xlsx|csv)$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(xlsx|csv|json)$/i",
           "group": "navigation"
         }
       ],
@@ -59,6 +59,16 @@
         "selector": [
           {
             "filenamePattern": "*.csv"
+          }
+        ],
+        "priority": "option"
+      },
+      {
+        "viewType": "excelSheetViewer.json",
+        "displayName": "ReproDataViewer",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
           }
         ],
         "priority": "option"

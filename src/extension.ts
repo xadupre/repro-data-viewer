@@ -11,6 +11,7 @@ import {
   createRangeWorkbook,
   getSheetInfo,
   tableFromCsv,
+  tablesFromJson,
   tablesFromWorkbook,
   toCsv,
   toMarkdownTable,
@@ -19,9 +20,15 @@ import {
 
 const viewType = "excelSheetViewer.workbook";
 const csvViewType = "excelSheetViewer.csv";
+const jsonViewType = "excelSheetViewer.json";
+const supportedExtensions = [".xlsx", ".csv", ".json"];
+
+function extension(uri: vscode.Uri): string {
+  return path.extname(uri.path).toLowerCase();
+}
 
 function isCsv(uri: vscode.Uri): boolean {
-  return path.extname(uri.path).toLowerCase() === ".csv";
+  return extension(uri) === ".csv";
 }
 
 class ExcelDocument implements vscode.CustomDocument {
@@ -49,9 +56,11 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       throw new Error("Only local files are supported.");
     const stat = await fs.stat(uri.fsPath);
     let tables: Table[];
+    const name = path.basename(uri.fsPath, path.extname(uri.fsPath));
     if (isCsv(uri)) {
-      const name = path.basename(uri.fsPath, path.extname(uri.fsPath));
       tables = [tableFromCsv(name, await fs.readFile(uri.fsPath, "utf8"))];
+    } else if (extension(uri) === ".json") {
+      tables = tablesFromJson(name, await fs.readFile(uri.fsPath, "utf8"));
     } else {
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.readFile(uri.fsPath);
@@ -310,15 +319,16 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(viewType, provider, options),
     vscode.window.registerCustomEditorProvider(csvViewType, provider, options),
+    vscode.window.registerCustomEditorProvider(jsonViewType, provider, options),
     vscode.commands.registerCommand(
       "excelSheetViewer.open",
       async (uri?: vscode.Uri) => {
         if (
           !(uri instanceof vscode.Uri) ||
-          ![".xlsx", ".csv"].includes(path.extname(uri.path).toLowerCase())
+          !supportedExtensions.includes(extension(uri))
         ) {
           await vscode.window.showErrorMessage(
-            "Select an .xlsx or .csv file in the Explorer.",
+            "Select an .xlsx, .csv or .json file in the Explorer.",
           );
           return;
         }
@@ -326,7 +336,11 @@ export function activate(context: vscode.ExtensionContext): void {
           await vscode.commands.executeCommand(
             "vscode.openWith",
             uri,
-            isCsv(uri) ? csvViewType : viewType,
+            isCsv(uri)
+              ? csvViewType
+              : extension(uri) === ".json"
+                ? jsonViewType
+                : viewType,
           );
         } catch (error) {
           await vscode.window.showErrorMessage(

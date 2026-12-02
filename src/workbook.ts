@@ -272,12 +272,90 @@ export function parseCsv(
   return rows;
 }
 
-export function tableFromCsv(sheetName: string, text: string): Table {
-  const name =
+function safeSheetName(sheetName: string, fallback: string): string {
+  return (
     sheetName
       .replace(/[\\/?*[\]:]/g, "_")
       .replace(/^'+|'+$/g, "")
       .slice(0, 31)
-      .trim() || "CSV";
-  return createTable(name, parseCsv(text));
+      .trim() || fallback
+  );
+}
+
+export function tableFromCsv(sheetName: string, text: string): Table {
+  return createTable(safeSheetName(sheetName, "CSV"), parseCsv(text));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonCell(value: unknown): CellValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return value;
+  return JSON.stringify(value);
+}
+
+/** Flattens nested objects into dotted keys; arrays are kept as JSON text. */
+function flattenRecord(
+  record: Record<string, unknown>,
+  prefix: string,
+  target: Map<string, CellValue>,
+): void {
+  for (const [key, value] of Object.entries(record)) {
+    const name = prefix + key;
+    if (isRecord(value) && Object.keys(value).length > 0)
+      flattenRecord(value, `${name}.`, target);
+    else target.set(name, jsonCell(value));
+  }
+}
+
+function rowsFromJsonArray(items: unknown[]): CellValue[][] {
+  if (items.length === 0) return [];
+  if (items.every(isRecord)) {
+    const columns = new Map<string, number>();
+    const records = items.map((item) => {
+      const flat = new Map<string, CellValue>();
+      flattenRecord(item, "", flat);
+      for (const key of flat.keys())
+        if (!columns.has(key)) columns.set(key, columns.size);
+      return flat;
+    });
+    const names = [...columns.keys()];
+    return [
+      names,
+      ...records.map((flat) => names.map((name) => flat.get(name) ?? null)),
+    ];
+  }
+  if (items.every(Array.isArray))
+    return items.map((row) => (row as unknown[]).map(jsonCell));
+  return [["value"], ...items.map((item) => [jsonCell(item)])];
+}
+
+/**
+ * Converts JSON into tables: an array becomes one table (objects give one row
+ * each, with one column per key), an object whose values are all arrays gives
+ * one table per key, any other object gives a single row.
+ */
+export function tablesFromJson(sheetName: string, text: string): Table[] {
+  if (text.startsWith("\ufeff")) text = text.slice(1);
+  const data: unknown = JSON.parse(text);
+  const name = safeSheetName(sheetName, "JSON");
+  if (Array.isArray(data)) return [createTable(name, rowsFromJsonArray(data))];
+  if (isRecord(data)) {
+    const entries = Object.entries(data);
+    if (
+      entries.length > 0 &&
+      entries.every(([, value]) => Array.isArray(value))
+    )
+      return entries.map(([key, value]) =>
+        createTable(
+          safeSheetName(key, name),
+          rowsFromJsonArray(value as unknown[]),
+        ),
+      );
+    return [createTable(name, rowsFromJsonArray([data]))];
+  }
+  return [createTable(name, rowsFromJsonArray([data]))];
 }
