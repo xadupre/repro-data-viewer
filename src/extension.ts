@@ -281,6 +281,31 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               await postView(message.sheet as string, view, message.navigation);
               break;
             }
+            case "sql-describe":
+              if (
+                typeof message.sheet !== "string" ||
+                typeof message.table !== "string" ||
+                typeof message.sql !== "string"
+              )
+                break;
+              {
+                let variables: { name: string; columns: string[] }[] = [];
+                try {
+                  variables = workbookView.describeSql(
+                    message.sheet,
+                    message.table,
+                    message.sql,
+                  );
+                } catch {
+                  // Completion only: errors are reported when the SQL runs.
+                }
+                await panel.webview.postMessage({
+                  type: "sql-variables",
+                  sql: message.sql,
+                  variables,
+                });
+              }
+              break;
             case "pipeline-sql":
               if (
                 typeof message.table !== "string" ||

@@ -63,7 +63,8 @@ public:
                        {InstanceMethod<&SqlEngine::SetTable>("setTable"),
                         InstanceMethod<&SqlEngine::RemoveTable>("removeTable"),
                         InstanceMethod<&SqlEngine::Tables>("tables"),
-                        InstanceMethod<&SqlEngine::Run>("run")});
+                        InstanceMethod<&SqlEngine::Run>("run"),
+                        InstanceMethod<&SqlEngine::Describe>("describe")});
   }
 
   explicit SqlEngine(const Napi::CallbackInfo &info)
@@ -123,18 +124,40 @@ private:
     return result;
   }
 
-  Napi::Value Run(const Napi::CallbackInfo &info) {
-    const Napi::Env env = info.Env();
-    const Napi::Array input = array(info[0], "Statements");
-    std::vector<rdv::Statement> statements;
+  static std::vector<rdv::Statement> statements(const Napi::Value &value) {
+    const Napi::Array input = array(value, "Statements");
+    std::vector<rdv::Statement> result;
     for (uint32_t i = 0; i < input.Length(); ++i) {
       const Napi::Value item = input.Get(i);
       if (!item.IsObject())
-        throw Napi::TypeError::New(env, "A statement must be an object.");
+        throw Napi::TypeError::New(value.Env(), "A statement must be an object.");
       const Napi::Object object = item.As<Napi::Object>();
-      statements.push_back({string(object.Get("name"), "A statement name"),
-                            string(object.Get("sql"), "A statement SQL")});
+      result.push_back({string(object.Get("name"), "A statement name"),
+                        string(object.Get("sql"), "A statement SQL")});
     }
+    return result;
+  }
+
+  Napi::Value Describe(const Napi::CallbackInfo &info) {
+    const Napi::Env env = info.Env();
+    const auto input = statements(info[0]);
+    const auto described = guard(env, [&] { return engine_->describe(input); });
+    Napi::Array result = Napi::Array::New(env, described.size());
+    for (uint32_t i = 0; i < described.size(); ++i) {
+      Napi::Array columns = Napi::Array::New(env, described[i].columns.size());
+      for (uint32_t c = 0; c < described[i].columns.size(); ++c)
+        columns.Set(c, described[i].columns[c]);
+      Napi::Object item = Napi::Object::New(env);
+      item.Set("name", described[i].name);
+      item.Set("columns", columns);
+      result.Set(i, item);
+    }
+    return result;
+  }
+
+  Napi::Value Run(const Napi::CallbackInfo &info) {
+    const Napi::Env env = info.Env();
+    const auto statements = SqlEngine::statements(info[0]);
     const rdv::Result result = guard(env, [&] { return engine_->run(statements); });
     Napi::Array columns = Napi::Array::New(env, result.columns.size());
     for (uint32_t i = 0; i < result.columns.size(); ++i)

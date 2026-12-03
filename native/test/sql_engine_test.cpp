@@ -95,7 +95,30 @@ void replacesTables() {
 
 } // namespace
 
+void describesColumnsWithoutRunning() {
+  rdv::SqlEngine engine;
+  loadSales(engine);
+  const auto described = engine.describe(
+      {{"pens", "SELECT Product, \"Unit price\" AS price FROM \"My Sales\""},
+       {"total", "SELECT Product, sum(price) AS revenue FROM pens GROUP BY 1"},
+       {"broken", "SELECT * FROM missing"},
+       {"after", "SELECT 1 AS one"}});
+  check(described.size() == 2, "stops at the first invalid statement");
+  check(described[0].name == "pens" &&
+            described[0].columns == std::vector<std::string>{"Product", "price"},
+        "columns of the first statement");
+  check(described[1].columns == std::vector<std::string>{"Product", "revenue"},
+        "columns of a statement using a previous one");
+  check(engine.tables() == std::vector<std::string>{"My Sales"},
+        "temporary views are dropped");
+  check(engine.describe({{"x", "DELETE FROM \"My Sales\""}}).empty(),
+        "write statements are not described");
+  check(engine.run({{"pens", "SELECT 1"}}).rows.size() == 1,
+        "names can be reused after describe");
+}
+
 int main() {
+  describesColumnsWithoutRunning();
   runsStatementsWithTemporaryTables();
   rejectsInvalidScripts();
   replacesTables();

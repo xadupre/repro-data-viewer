@@ -34,7 +34,9 @@ file in the Explorer and select **Open in ReproDataViewer**.
    export options.
 3. Use **Add** under **Tables** to create a derived table, then write
    `name = <sql>` statements separated by `;` in the resizable panel below the
-   grid; type `@` to insert a `table.column` reference. **Run** (Ctrl+Enter)
+   grid. Type `@` to insert a table, sheet, variable or `table.column`, and
+   `name.` to list the columns of a table, sheet or earlier variable. **Run**
+   (Ctrl+Enter)
    executes them with SQLite over all visible sheets and tables; the table is
    the result of the last statement.
 4. **Save** writes the visible tables to a new workbook. SQL scripts are kept

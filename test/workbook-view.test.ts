@@ -232,6 +232,14 @@ test("runs SQL over the sheets with SQLite and keeps the script", () => {
     "revenue = SELECT u.Product, u.units * p.Price AS revenue",
     "FROM units u JOIN Prices p ON p.Product = u.Product ORDER BY revenue DESC",
   ].join("\n");
+  assert.deepEqual(workbook.describeSql("My Sales", "revenue", script), [
+    { name: "units", columns: ["Product", "units"] },
+    { name: "revenue", columns: ["Product", "revenue"] },
+  ]);
+  assert.deepEqual(
+    workbook.describeSql("My Sales", "revenue", "a = SELECT * FROM nowhere"),
+    [],
+  );
   workbook.runSql("My Sales", "revenue", script);
   assert.deepEqual(sales.exportTable("revenue").rows, [
     ["Product", "revenue"],

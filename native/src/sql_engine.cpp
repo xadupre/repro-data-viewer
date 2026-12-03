@@ -10,11 +10,6 @@
 namespace rdv {
 namespace {
 
-struct StatementDeleter {
-  void operator()(sqlite3_stmt *statement) const { sqlite3_finalize(statement); }
-};
-using StatementPtr = std::unique_ptr<sqlite3_stmt, StatementDeleter>;
-
 bool simpleName(const std::string &name) {
   if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])))
     return false;
@@ -68,6 +63,10 @@ Value column(sqlite3_stmt *statement, int index) {
 }
 
 } // namespace
+
+void SqlEngine::Finalize::operator()(sqlite3_stmt *statement) const {
+  sqlite3_finalize(statement);
+}
 
 std::string quoteIdentifier(const std::string &name) {
   std::string quoted = "\"";
@@ -157,6 +156,76 @@ std::vector<std::string> SqlEngine::tables() const {
   return names;
 }
 
+SqlEngine::StatementPtr SqlEngine::prepareQuery(const std::string &where,
+                                     const std::string &sql) {
+  const char *tail = nullptr;
+  sqlite3_stmt *raw = nullptr;
+  if (sqlite3_prepare_v2(db_, sql.c_str(), static_cast<int>(sql.size()), &raw,
+                         &tail) != SQLITE_OK)
+    throw std::runtime_error(where + ": " + sqlite3_errmsg(db_));
+  StatementPtr statement(raw);
+  if (!raw)
+    throw std::runtime_error(where + ": missing SQL.");
+  const char *end = sql.c_str() + sql.size();
+  while (tail && tail < end) {
+    sqlite3_stmt *extra = nullptr;
+    const char *next = nullptr;
+    if (sqlite3_prepare_v2(db_, tail, static_cast<int>(end - tail), &extra,
+                           &next) != SQLITE_OK ||
+        extra) {
+      sqlite3_finalize(extra);
+      throw std::runtime_error(where + ": only one SQL query is allowed.");
+    }
+    if (next == tail)
+      break;
+    tail = next;
+  }
+  if (!sqlite3_stmt_readonly(raw) || sqlite3_column_count(raw) == 0)
+    throw std::runtime_error(where + ": must be a read-only query returning rows.");
+  return statement;
+}
+
+std::vector<Description>
+SqlEngine::describe(const std::vector<Statement> &statements) {
+  std::vector<Description> descriptions;
+  std::vector<std::string> created;
+  struct Cleanup {
+    sqlite3 *db;
+    std::vector<std::string> &created;
+    ~Cleanup() {
+      for (const auto &name : created)
+        sqlite3_exec(db, ("DROP VIEW IF EXISTS temp." + quoteIdentifier(name)).c_str(),
+                     nullptr, nullptr, nullptr);
+    }
+  } cleanup{db_, created};
+  std::unordered_set<std::string> names;
+  for (std::size_t i = 0; i < statements.size(); ++i) {
+    const Statement &current = statements[i];
+    if (current.name.empty() || !names.insert(current.name).second)
+      break;
+    try {
+      StatementPtr statement = prepareQuery(label(i, current), current.sql);
+      Description description{current.name, {}};
+      const int count = sqlite3_column_count(statement.get());
+      for (int c = 0; c < count; ++c) {
+        const char *name = sqlite3_column_name(statement.get(), c);
+        description.columns.emplace_back(name ? name : "");
+      }
+      statement.reset();
+      descriptions.push_back(std::move(description));
+      if (i + 1 == statements.size())
+        break;
+      // A view gives later statements the columns without running the query.
+      exec("CREATE TEMP VIEW " + quoteIdentifier(current.name) + " AS " +
+           current.sql + "\n");
+      created.push_back(current.name);
+    } catch (const std::exception &) {
+      break;
+    }
+  }
+  return descriptions;
+}
+
 Result SqlEngine::run(const std::vector<Statement> &statements,
                       std::size_t maxCells) {
   if (statements.empty())
@@ -184,31 +253,8 @@ Result SqlEngine::run(const std::vector<Statement> &statements,
   for (std::size_t i = 0; i < statements.size(); ++i) {
     const Statement &current = statements[i];
     const std::string where = label(i, current);
-    const char *tail = nullptr;
-    sqlite3_stmt *raw = nullptr;
-    if (sqlite3_prepare_v2(db_, current.sql.c_str(),
-                           static_cast<int>(current.sql.size()), &raw,
-                           &tail) != SQLITE_OK)
-      throw std::runtime_error(where + ": " + sqlite3_errmsg(db_));
-    StatementPtr statement(raw);
-    if (!raw)
-      throw std::runtime_error(where + ": missing SQL.");
-    const char *end = current.sql.c_str() + current.sql.size();
-    while (tail && tail < end) {
-      sqlite3_stmt *extra = nullptr;
-      const char *next = nullptr;
-      if (sqlite3_prepare_v2(db_, tail, static_cast<int>(end - tail), &extra,
-                             &next) != SQLITE_OK ||
-          extra) {
-        sqlite3_finalize(extra);
-        throw std::runtime_error(where + ": only one SQL query is allowed.");
-      }
-      if (next == tail)
-        break;
-      tail = next;
-    }
-    if (!sqlite3_stmt_readonly(raw) || sqlite3_column_count(raw) == 0)
-      throw std::runtime_error(where + ": must be a read-only query returning rows.");
+    StatementPtr statement = prepareQuery(where, current.sql);
+    sqlite3_stmt *raw = statement.get();
 
     if (i + 1 < statements.size()) {
       statement.reset();

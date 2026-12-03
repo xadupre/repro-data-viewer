@@ -38,6 +38,15 @@
     document.getElementById("pipeline-sql"),
     document.getElementById("sql-completion"),
     document.getElementById("sql-error"),
+    (sql) =>
+      selectedTable &&
+      selectedTable !== "$source" &&
+      vscode.postMessage({
+        type: "sql-describe",
+        sheet: selectedSheet,
+        table: selectedTable,
+        sql,
+      }),
   );
   const sheets = new Map();
   let selectedSheet;
@@ -1182,7 +1191,9 @@
   window.addEventListener("message", (event) => {
     const message = event.data;
     if (message.sqlTables) sqlEditor.setTables(message.sqlTables);
-    if (message.type === "workbook") renderWorkbook(message);
+    if (message.type === "sql-variables")
+      sqlEditor.setVariables(message.sql, message.variables);
+    else if (message.type === "workbook") renderWorkbook(message);
     else if (message.type === "tables") updateTables(message.tables);
     else if (message.type === "view") receiveView(message);
     else if (

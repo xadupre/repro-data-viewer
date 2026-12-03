@@ -94,6 +94,19 @@ export class WorkbookView {
     view.setPipeline(pipeline);
   }
 
+  /** Columns of a table's SQL variables, for completion; never runs SQL. */
+  describeSql(sheet: string, table: string, script: string) {
+    const statements = parseSqlScript(script).statements.filter(
+      ({ name, sql }) => name && sql,
+    );
+    if (!statements.length) return [];
+    this.engine ??= this.createEngine();
+    this.sync(this.engine, { sheet, table });
+    return this.engine.describe(
+      statements.map(({ name, sql }) => ({ name, sql })),
+    );
+  }
+
   /** Runs every SQL table in order; returns error messages by sheet. */
   runAllSql(): Map<string, string> {
     const errors = new Map<string, string>();

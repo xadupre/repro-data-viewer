@@ -16,6 +16,8 @@ export interface SqlEngine {
   removeTable(name: string): void;
   tables(): string[];
   run(statements: SqlStatement[]): { columns: string[]; rows: CellValue[][] };
+  /** Columns of the leading valid statements, without running them. */
+  describe(statements: SqlStatement[]): { name: string; columns: string[] }[];
 }
 
 export function createSqlEngine(): SqlEngine {

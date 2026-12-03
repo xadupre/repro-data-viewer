@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <variant>
 #include <vector>
 
 struct sqlite3;
+struct sqlite3_stmt;
 
 namespace rdv {
 
@@ -22,6 +24,12 @@ struct Statement {
 struct Result {
   std::vector<std::string> columns;
   std::vector<std::vector<Value>> rows;
+};
+
+/** Column names of a statement, known without running it. */
+struct Description {
+  std::string name;
+  std::vector<std::string> columns;
 };
 
 /** Quotes an SQL identifier with double quotes. */
@@ -53,7 +61,18 @@ public:
   Result run(const std::vector<Statement> &statements,
              std::size_t maxCells = 20'000'000);
 
+  /**
+   * Returns the columns of the statements without running them, stopping at
+   * the first invalid one. Used for completion.
+   */
+  std::vector<Description> describe(const std::vector<Statement> &statements);
+
 private:
+  struct Finalize {
+    void operator()(sqlite3_stmt *statement) const;
+  };
+  using StatementPtr = std::unique_ptr<sqlite3_stmt, Finalize>;
+  StatementPtr prepareQuery(const std::string &where, const std::string &sql);
   void exec(const std::string &sql);
   sqlite3 *db_ = nullptr;
 };
