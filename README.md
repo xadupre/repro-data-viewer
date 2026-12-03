@@ -16,7 +16,8 @@ worksheets.
 - Edit cells and save the visible tables to a new workbook.
 
 Changes are made in the viewer, not to the source file. Existing Excel cell
-formatting is not imported; numeric formats affect display only.
+formatting and table metadata are not imported; numeric formats affect display
+only.
 
 ## Install and open
 
@@ -24,7 +25,10 @@ Requires Node.js 22.13+ in the 22.x series or Node.js 24+, npm, and VS Code
 Desktop.
 
 Run `./install.sh` to build and install the extension, or `./start.sh` to launch
-a VS Code Extension Development Host.
+a VS Code Extension Development Host. The installer removes the previous
+`xadupre.reproducible-data-viewer` extension after installing its replacement.
+If you install the VSIX manually, uninstall that older extension to avoid
+duplicate menu entries, then reload VS Code.
 
 Excel files open in ReproDataViewer by default. For CSV or JSON, right-click the
 file in the Explorer and select **Open in ReproDataViewer**.
