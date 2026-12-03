@@ -49,7 +49,8 @@ file in the Explorer and select **Open in ReproDataViewer**.
 
 SQL runs in a C++ Node addon (`native/`) built with CMake through
 `cmake-js`; it statically links the SQLite amalgamation downloaded at configure
-time. A C++17 compiler and CMake 3.20+ are required.
+time. The addon uses the bundled Node-API headers rather than downloading
+runtime-specific headers. A C++17 compiler and CMake 3.20+ are required.
 
 ```sh
 npm ci
