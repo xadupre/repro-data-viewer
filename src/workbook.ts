@@ -48,6 +48,15 @@ export function createTable(name: string, rows: CellValue[][]): Table {
   return { name, rows, columnCount };
 }
 
+export async function readWorkbook(
+  filePath: string,
+): Promise<ExcelJS.Workbook> {
+  const workbook = new ExcelJS.Workbook();
+  // ExcelJS cannot resolve absolute table relationships; only cell values are used.
+  await workbook.xlsx.readFile(filePath, { ignoreNodes: ["tableParts"] });
+  return workbook;
+}
+
 /** Very hidden sheet holding the SQL scripts of the derived tables. */
 export const SQL_SHEET = "_reprodataviewer_sql";
 const sqlHeader = ["table", "source", "sql"];

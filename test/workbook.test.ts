@@ -10,6 +10,7 @@ import {
   getSheetInfo,
   parseCsv,
   parseCellInput,
+  readWorkbook,
   tableFromCsv,
   tablesFromJson,
   tablesFromWorkbook,
@@ -158,8 +159,7 @@ test("assigns unique Excel-compatible sheet names to JSON arrays", () => {
 });
 
 test("reads worksheets from an Excel workbook fixture", async () => {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(
+  const workbook = await readWorkbook(
     path.join(__dirname, "../../test/fixtures/viewer-test.xlsx"),
   );
   const tables = tablesFromWorkbook(workbook);
@@ -178,6 +178,44 @@ test("reads worksheets from an Excel workbook fixture", async () => {
     ["Notebook", 12, 36.5],
     ["Pen", 30, 15],
   ]);
+});
+
+test("reads worksheets with absolute and relative Excel table relationships", async () => {
+  const workbook = await readWorkbook(
+    path.join(__dirname, "../../test/fixtures/table-relationships.xlsx"),
+  );
+  const tables = tablesFromWorkbook(workbook);
+
+  assert.deepEqual(
+    tables.map(({ name, rows }) => [name, rows]),
+    [
+      [
+        "Summary",
+        [
+          [
+            "Prompt (tokens)",
+            "Framework",
+            "Decode estimated",
+            "Mean decode (tok/s)",
+          ],
+          [128, "vllm", false, 143.5],
+          [1024, "onnxruntime", true, null],
+        ],
+      ],
+      [
+        "Samples",
+        [
+          ["Prompt (tokens)", "Run", "Elapsed (ms)"],
+          [128, 1, 208.25],
+          [128, 2, 201.91],
+        ],
+      ],
+    ],
+  );
+  assert.deepEqual(
+    getSheetInfo(tables).map(({ columnNames }) => columnNames),
+    [tables[0]!.rows[0], tables[1]!.rows[0]],
+  );
 });
 
 test("keeps row and column offsets for a sparse worksheet", () => {

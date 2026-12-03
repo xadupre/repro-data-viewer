@@ -2,7 +2,6 @@ import * as fs from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import ExcelJS from "exceljs";
 import { computeCorrelation, computeHistograms } from "./analysis";
 import { SOURCE_TABLE, parsePipeline, tablePipeline } from "./pipeline";
 import { PipelineStore } from "./pipeline-store";
@@ -16,6 +15,7 @@ import {
   SavedSql,
   getSheetInfo,
   parseCellInput,
+  readWorkbook,
   sqlFromWorkbook,
   tableFromCsv,
   tablesFromJson,
@@ -75,8 +75,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
     } else if (extension(uri) === ".json") {
       tables = tablesFromJson(name, await fs.readFile(uri.fsPath, "utf8"));
     } else {
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.readFile(uri.fsPath);
+      const workbook = await readWorkbook(uri.fsPath);
       tables = tablesFromWorkbook(workbook);
       const sheets = new Map(tables.map((table) => [table.name, table]));
       const restored = new Set<string>();
