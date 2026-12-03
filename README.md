@@ -1,5 +1,7 @@
 # ReproDataViewer
 
+![ReproDataViewer logo](media/icon.png)
+
 A VS Code extension for exploring Excel, CSV and JSON files, including large
 worksheets.
 
