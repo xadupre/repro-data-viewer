@@ -36,8 +36,8 @@ test("@ and name. open completion lists in the SQL input", async () => {
   );
   const described: string[] = [];
   editor.setTables([
-    { name: "Sales", columns: ["Product", "Units"] },
-    { name: "My result", columns: ['Unit "price"', "Total"] },
+    { name: "Sales", kind: "sheet", columns: ["Product", "Units"] },
+    { name: "My result", kind: "table", columns: ['Unit "price"', "Total"] },
   ]);
   const type = (text: string) => {
     input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
@@ -45,7 +45,12 @@ test("@ and name. open completion lists in the SQL input", async () => {
   };
   const key = (name: string) =>
     input.dispatchEvent(new window.KeyboardEvent("keydown", { key: name }));
-  const options = () => [...list.children].map((item) => item.textContent);
+  const options = () =>
+    [...list.children].map(
+      (item) => (item.querySelector(".sql-label") ?? item).textContent,
+    );
+  const kinds = () =>
+    [...list.querySelectorAll(".sql-kind")].map((item) => item.textContent);
 
   type("SELECT a@");
   assert.equal(list.hidden, true);
@@ -55,11 +60,14 @@ test("@ and name. open completion lists in the SQL input", async () => {
   assert.deepEqual(options(), [
     "Sales",
     '"My result"',
+    "PIVOT(",
+    "ADD_COLUMN(",
     "Sales.Product",
     "Sales.Units",
     '"My result"."Unit ""price"""',
     '"My result".Total',
   ]);
+  assert.deepEqual(kinds().slice(0, 5), ["S", "T", "ƒ", "ƒ", "C"]);
   type("unit");
   assert.deepEqual(options(), ["Sales.Units", '"My result"."Unit ""price"""']);
   key("ArrowDown");
@@ -157,6 +165,41 @@ test("SQL scripts are name = <sql> statements separated by semicolons", () => {
       "Statement 4: a is already defined.",
       "Statement 5: a is already defined.",
       "Statement 6: expected name = <sql>.",
+    ],
+  );
+});
+
+test("tokenizes SQL for highlighting", () => {
+  const { tokenizeSql } = createRequire(__filename)(
+    "../../media/sql-editor.js",
+  ) as {
+    tokenizeSql: (text: string) => { type: string; text: string }[];
+  };
+  const tokens = tokenizeSql(
+    'p = pivot("My t", x, 1.5) -- a;b\n;"q r" = SELECT \'a;b\' FROM p /* c */',
+  ).filter((token) => token.type !== "space");
+  assert.deepEqual(
+    tokens.map(({ type, text }) => `${type}:${text}`),
+    [
+      "name:p",
+      "punct:=",
+      "function:pivot",
+      "punct:(",
+      'quoted:"My t"',
+      "punct:,",
+      "identifier:x",
+      "punct:,",
+      "number:1.5",
+      "punct:)",
+      "comment:-- a;b",
+      "separator:;",
+      'name:"q r"',
+      "punct:=",
+      "keyword:SELECT",
+      "string:'a;b'",
+      "keyword:FROM",
+      "identifier:p",
+      "comment:/* c */",
     ],
   );
 });

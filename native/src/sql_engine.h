@@ -73,6 +73,10 @@ private:
   };
   using StatementPtr = std::unique_ptr<sqlite3_stmt, Finalize>;
   StatementPtr prepareQuery(const std::string &where, const std::string &sql);
+  /** Translates PIVOT(...) and ADD_COLUMN(...) statements into SQL. */
+  std::string translate(const std::string &sql);
+  std::vector<std::string> columnsOf(const std::string &function,
+                                     const std::string &source);
   void exec(const std::string &sql);
   sqlite3 *db_ = nullptr;
 };

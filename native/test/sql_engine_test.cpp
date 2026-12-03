@@ -117,7 +117,68 @@ void describesColumnsWithoutRunning() {
         "names can be reused after describe");
 }
 
+void pivotsAndAddsColumns() {
+  rdv::SqlEngine engine;
+  engine.setTable("sales", {"Product", "Region", "Units"},
+                  {{std::string("Pen"), std::string("North"), std::int64_t{3}},
+                   {std::string("Pen"), std::string("South"), std::int64_t{2}},
+                   {std::string("Pen"), std::string("North"), std::int64_t{1}},
+                   {std::string("Book"), std::string("South"), std::int64_t{5}}});
+  const auto pivot = engine.run(
+      {{"p", "pivot ( sales, Product, region, \"Units\" ) -- by region"}});
+  check(pivot.columns == std::vector<std::string>{"Product", "North", "South"},
+        "pivot columns");
+  check(pivot.rows.size() == 2, "pivot rows");
+  check(std::get<std::string>(pivot.rows[0][0]) == "Book" &&
+            std::holds_alternative<std::monostate>(pivot.rows[0][1]) &&
+            std::get<std::int64_t>(pivot.rows[0][2]) == 5,
+        "pivot Book");
+  check(std::get<std::int64_t>(pivot.rows[1][1]) == 4, "pivot sums Pen North");
+
+  const auto counted = engine.run(
+      {{"c", "PIVOT(sales, (), Region, Units, count)"}});
+  check(counted.columns == std::vector<std::string>{"North", "South"} &&
+            std::get<std::int64_t>(counted.rows[0][0]) == 2,
+        "pivot without index counts");
+
+  const auto added = engine.run(
+      {{"a", "ADD_COLUMN(sales, \"Double units\", Units * 2)"},
+       {"b", "ADD_COLUMN(a, Units, coalesce(Units, 0) + 1)"},
+       {"r", "SELECT * FROM b WHERE Product = 'Book'"}});
+  check(added.columns == std::vector<std::string>{"Product", "Region", "Units",
+                                                  "Double units"},
+        "add_column appends, then replaces in place");
+  check(std::get<std::int64_t>(added.rows[0][2]) == 6 &&
+            std::get<std::int64_t>(added.rows[0][3]) == 10,
+        "add_column values");
+
+  const auto described = engine.describe(
+      {{"p", "PIVOT(sales, Product, Region, Units, max)"},
+       {"q", "ADD_COLUMN(p, total, North + South)"}});
+  check(described.size() == 2 &&
+            described[1].columns ==
+                std::vector<std::string>{"Product", "North", "South", "total"},
+        "describe translates functions");
+
+  throws([&] { engine.run({{"x", "PIVOT(sales, Product, Region)"}}); },
+         "Statement 1 (x): PIVOT expects");
+  throws([&] { engine.run({{"x", "PIVOT(sales, Product, Zone, Units)"}}); },
+         "sales has no column Zone");
+  throws([&] { engine.run({{"x", "PIVOT(sales, Product, Region, Units, median)"}}); },
+         "unknown aggregate median");
+  throws([&] { engine.run({{"x", "PIVOT(nowhere, a, b, c)"}}); },
+         "no table, sheet or variable named nowhere");
+  throws([&] { engine.run({{"x", "ADD_COLUMN(sales, n)"}}); },
+         "ADD_COLUMN expects");
+  throws([&] { engine.run({{"x", "ADD_COLUMN(sales, n, 1) WHERE 1"}}); },
+         "must be the whole statement");
+  throws([&] { engine.run({{"x", "ADD_COLUMN(sales, n, missing + 1)"}}); },
+         "no such column: missing");
+  check(engine.tables() == std::vector<std::string>{"sales"}, "no leftovers");
+}
+
 int main() {
+  pivotsAndAddsColumns();
   describesColumnsWithoutRunning();
   runsStatementsWithTemporaryTables();
   rejectsInvalidScripts();

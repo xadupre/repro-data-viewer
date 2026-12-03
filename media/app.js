@@ -48,6 +48,17 @@
         sql,
       }),
   );
+  const sqlHelp = document.getElementById("sql-help");
+  const sqlHelpToggle = document.getElementById("sql-help-toggle");
+  sqlHelpToggle.addEventListener("click", () => {
+    sqlHelp.hidden = !sqlHelp.hidden;
+    sqlHelpToggle.setAttribute("aria-expanded", String(!sqlHelp.hidden));
+  });
+  sqlHelp.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-insert]");
+    if (button && !document.getElementById("pipeline-controls").disabled)
+      sqlEditor.insert(button.dataset.insert);
+  });
   const sheets = new Map();
   let selectedSheet;
   let selectedTable = "$source";

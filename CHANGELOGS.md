@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `PIVOT(...)` and `ADD_COLUMN(...)` SQL statements, SQL syntax
+  highlighting, a **Syntax** help panel with examples, and a redesigned SQL
+  panel and completion list with kind icons.
 - Run the SQL of derived tables with SQLite in a C++ addon: sheets and tables
   are loaded in an in-memory database, statements must be read-only queries
   and intermediate names are temporary tables. **Run** or Ctrl+Enter executes

@@ -31,6 +31,7 @@ export class WorkbookView {
   sqlTables() {
     return this.tables().map(({ sheet, table, original }) => ({
       name: original ? sheet : table,
+      kind: original ? "sheet" : "table",
       columns: this.getView(sheet).tableColumns(table),
     }));
   }

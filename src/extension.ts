@@ -590,22 +590,49 @@ function renderHtml(
       </div>
       <div id="steps-divider" class="divider horizontal" role="separator" aria-label="Resize SQL panel" aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="800" aria-valuenow="220" tabindex="0"></div>
       <section id="processing" aria-label="Table SQL">
-      <h2 id="processing-title">SQL</h2>
+      <div class="sql-toolbar">
+        <h2 id="processing-title">SQL</h2>
+        <span id="pipeline-status" role="status" aria-live="polite"></span>
+        <div id="sql-actions" hidden>
+          <button type="button" id="sql-help-toggle" aria-expanded="false" aria-controls="sql-help" title="Show the syntax and examples">Syntax</button>
+          <button type="button" id="pipeline-run" class="primary" title="Run the SQL (Ctrl+Enter)">▶ Run</button>
+        </div>
+      </div>
       <p id="processing-empty" class="processing-hint">Select a derived table to edit its SQL.</p>
       <div id="processing-body" hidden>
       <fieldset id="pipeline-controls" disabled>
       <div class="sql-field">
-        <textarea id="pipeline-sql" rows="4" spellcheck="false" placeholder="name = SELECT @…;" title="Statements name = &lt;sql&gt; separated by ;. The table is the result of the last statement. Type @ to insert a table.column reference, Ctrl+Enter to run." aria-label="SQL" aria-autocomplete="list" aria-controls="sql-completion" aria-expanded="false"></textarea>
-        <div id="sql-completion" role="listbox" aria-label="Columns" hidden></div>
+        <textarea id="pipeline-sql" rows="4" spellcheck="false" placeholder="name = SELECT * FROM @…;" title="Type @ for tables, variables, functions and columns, name. for columns, Ctrl+Enter to run." aria-label="SQL" aria-autocomplete="list" aria-controls="sql-completion" aria-expanded="false"></textarea>
+        <div id="sql-completion" role="listbox" aria-label="Suggestions" hidden></div>
       </div>
       <p id="sql-error" role="alert" hidden></p>
-      <div class="sql-actions">
-        <button type="button" id="pipeline-run" title="Run the SQL (Ctrl+Enter)">Run</button>
-        <p class="processing-hint">Write <code>name = &lt;sql&gt;</code> statements separated by <code>;</code>. The table is the result of the last statement.</p>
-      </div>
-      </fieldset>
-      <p id="pipeline-status" role="status" aria-live="polite"></p>
       <p id="pipeline-error" role="alert" hidden></p>
+      </fieldset>
+      <aside id="sql-help" aria-label="SQL syntax" hidden>
+        <section>
+          <h3>Statements</h3>
+          <p><code>name = query;</code> one per statement, separated by <code>;</code>. Later statements can use earlier names; the table is the result of the last one.</p>
+          <pre>big = SELECT * FROM sales WHERE Units &gt; 10;
+result = SELECT Product, sum(Units) AS units FROM big GROUP BY Product</pre>
+          <button type="button" data-insert="big = SELECT * FROM sales WHERE Units &gt; 10;&#10;result = SELECT Product, sum(Units) AS units FROM big GROUP BY Product">Insert</button>
+        </section>
+        <section>
+          <h3>PIVOT</h3>
+          <p><code>PIVOT(source, index, columns, values[, aggregate])</code> makes one column per distinct value of <em>columns</em>. <em>index</em> is a column, a list <code>(a, b)</code> or <code>()</code>. <em>aggregate</em>: <code>sum</code> (default), <code>avg</code>, <code>count</code>, <code>min</code>, <code>max</code>.</p>
+          <pre>by_region = PIVOT(sales, Product, Region, Units, sum)</pre>
+          <button type="button" data-insert="by_region = PIVOT(sales, Product, Region, Units, sum)">Insert</button>
+        </section>
+        <section>
+          <h3>ADD_COLUMN</h3>
+          <p><code>ADD_COLUMN(source, new_column, formula)</code> adds a column computed for each row, or replaces it if it exists. The formula is a SQL expression over the source columns.</p>
+          <pre>priced = ADD_COLUMN(sales, revenue, Units * Price)</pre>
+          <button type="button" data-insert="priced = ADD_COLUMN(sales, revenue, Units * Price)">Insert</button>
+        </section>
+        <section>
+          <h3>Names and completion</h3>
+          <p>Names with spaces or symbols go in double quotes: <code>"My sheet"."Unit price"</code>; text values in single quotes: <code>'Pen'</code>. Type <code>@</code> to list tables, sheets, variables, functions and columns, and <code>name.</code> to list the columns of a table or variable. Queries are SQLite <code>SELECT</code> statements.</p>
+        </section>
+      </aside>
       </div>
       </section>
     </section>

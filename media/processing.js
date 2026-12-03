@@ -3,6 +3,8 @@ window.createProcessingEditor = (send, onHeaders) => {
   const body = document.getElementById("processing-body");
   const empty = document.getElementById("processing-empty");
   const title = document.getElementById("processing-title");
+  const actions = document.getElementById("sql-actions");
+  const run = document.getElementById("pipeline-run");
   const status = document.getElementById("pipeline-status");
   const error = document.getElementById("pipeline-error");
   const sqlInput = document.getElementById("pipeline-sql");
@@ -20,6 +22,7 @@ window.createProcessingEditor = (send, onHeaders) => {
   function updateStatus() {
     const info = state();
     controls.disabled = !info?.draft || !!info.pending;
+    run.disabled = controls.disabled;
     document.getElementById("table-add").disabled =
       !info?.draft || !!info.pending;
     status.textContent = info?.status || "";
@@ -32,6 +35,7 @@ window.createProcessingEditor = (send, onHeaders) => {
     const table = target();
     title.textContent = table ? `SQL · ${table.name}` : "SQL";
     body.hidden = !table;
+    actions.hidden = !table;
     empty.hidden = !!table;
     const text = table
       ? (info.sqlDrafts?.get(table.name) ?? table.sql ?? "")
@@ -128,6 +132,9 @@ window.createProcessingEditor = (send, onHeaders) => {
       if (!info.draft || format(info.applied) !== format(message.pipeline))
         info.draft = structuredClone(message.pipeline);
       info.applied = structuredClone(message.pipeline);
+      if (typeof message.activeTable === "string")
+        info.targetName =
+          message.activeTable === "$source" ? undefined : message.activeTable;
       if (message.pipelineError) info.error = message.pipelineError;
       if (message.sheet === selectedSheet) render();
     },

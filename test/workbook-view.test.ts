@@ -182,12 +182,13 @@ test("lists visible tables with their column names for SQL completion", () => {
     ],
   });
   assert.deepEqual(workbook.sqlTables(), [
-    { name: "Sales", columns: ["Product", "Units"] },
-    { name: "Filtered", columns: ["Units"] },
+    { name: "Sales", kind: "sheet", columns: ["Product", "Units"] },
+    { name: "Filtered", kind: "table", columns: ["Units"] },
   ]);
   view.configure({ columnNames: false, rowLabels: false });
   assert.deepEqual(workbook.sqlTables()[0], {
     name: "Sales",
+    kind: "sheet",
     columns: ["A", "B"],
   });
 });
@@ -254,6 +255,7 @@ test("runs SQL over the sheets with SQLite and keeps the script", () => {
   );
   assert.deepEqual(workbook.sqlTables()[1], {
     name: "revenue",
+    kind: "table",
     columns: ["Product", "revenue"],
   });
 
@@ -276,6 +278,23 @@ test("runs SQL over the sheets with SQLite and keeps the script", () => {
   );
   assert.deepEqual(sales.exportTable("revenue").rows[1], ["Book", 120]);
   assert.deepEqual(workbook.runAllSql(), new Map());
+});
+
+test("runs PIVOT and ADD_COLUMN statements", () => {
+  const { views, workbook } = sqlWorkbook();
+  const script = [
+    "priced = ADD_COLUMN(\"My Sales\", label, Product || '-' || Units);",
+    "p = PIVOT(priced, (), Product, Units, sum)",
+  ].join("\n");
+  assert.deepEqual(workbook.describeSql("My Sales", "revenue", script), [
+    { name: "priced", columns: ["Product", "Units", "label"] },
+    { name: "p", columns: ["Book", "Pen"] },
+  ]);
+  workbook.runSql("My Sales", "revenue", script);
+  assert.deepEqual(views.get("My Sales")!.exportTable("revenue").rows, [
+    ["Book", "Pen"],
+    [1, 5],
+  ]);
 });
 
 test("keeps SQLite integers beyond the JavaScript safe range exact", () => {
