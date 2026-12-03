@@ -23,6 +23,7 @@ test("formats selected Excel columns in the viewer without changing their values
     ["A", "B", "C", "Text"],
     [7.1234, 8, 9, "other"],
   ]);
+  original.addWorksheet("My Sales").addRows([["A"], [1]]);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await original.xlsx.writeBuffer());
   const tables = tablesFromWorkbook(workbook);
@@ -64,7 +65,12 @@ test("formats selected Excel columns in the viewer without changing their values
     clientWidth: { value: 1000 },
     clientHeight: { value: 400 },
   });
-  for (const file of ["processing.js", "number-format.js", "app.js"])
+  for (const file of [
+    "processing.js",
+    "number-format.js",
+    "sql-editor.js",
+    "app.js",
+  ])
     window.eval(fs.readFileSync(path.join(root, "media", file), "utf8"));
   const flush = () => {
     while (frames.length) frames.shift()!(0);
@@ -211,6 +217,15 @@ test("formats selected Excel columns in the viewer without changing their values
   selectFormat("general");
   assert.equal(value(0, 0), "4.5678");
   assert.equal(value(0, 2), decimal2.format(0.5));
+
+  (
+    document.querySelector('[data-sheet="My Sales"]') as HTMLButtonElement
+  ).click();
+  showView("My Sales");
+  (document.getElementById("table-add") as HTMLButtonElement).click();
+  const replay = messages[messages.length - 1]!;
+  assert.equal(replay.type, "pipeline-replay");
+  assert.equal(replay.result, "my_sales_result");
   dom.window.close();
 });
 

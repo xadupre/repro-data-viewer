@@ -235,6 +235,22 @@ export class SheetView {
     return [...this.pipelineTables.keys()];
   }
 
+  /** Column names of a table: their name when used, their letter otherwise. */
+  tableColumns(name: string): string[] {
+    const result = this.pipelineTables.get(name);
+    if (!result) throw new Error(`Table "${name}" does not exist.`);
+    return result.columns.map((ref) => {
+      const index = result.indices.get(ref)!;
+      const value =
+        result.columnNames && result.data.rows.length
+          ? cell(result.data, 0, index)
+          : null;
+      return value === null || value === ""
+        ? columnLetter(index)
+        : String(value);
+    });
+  }
+
   selectedTable(): string {
     return this.activeTable;
   }

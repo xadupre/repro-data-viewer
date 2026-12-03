@@ -158,3 +158,29 @@ test("save keeps empty tables and assigns unique Excel-compatible names", () => 
     [[], [["value"]]],
   );
 });
+
+test("lists visible tables with their column names for SQL completion", () => {
+  const { view, pipeline, workbook } = fixture();
+  view.setPipeline({
+    ...pipeline,
+    steps: [
+      ...pipeline.steps,
+      {
+        type: "columns",
+        enabled: true,
+        source: "Filtered",
+        output: { mode: "replace" },
+        expression: "Units",
+      },
+    ],
+  });
+  assert.deepEqual(workbook.sqlTables(), [
+    { name: "Sales", columns: ["Product", "Units"] },
+    { name: "Filtered", columns: ["Units"] },
+  ]);
+  view.configure({ columnNames: false, rowLabels: false });
+  assert.deepEqual(workbook.sqlTables()[0], {
+    name: "Sales",
+    columns: ["A", "B"],
+  });
+});

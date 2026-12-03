@@ -34,6 +34,11 @@
       useRowLabels.checked = view?.pivoted ? false : headers.rowLabels;
     },
   );
+  const sqlEditor = window.createSqlEditor(
+    document.getElementById("pipeline-sql"),
+    document.getElementById("sql-completion"),
+    document.getElementById("sql-error"),
+  );
   const sheets = new Map();
   let selectedSheet;
   let selectedTable = "$source";
@@ -501,6 +506,40 @@
     processing.createTable(selectedTable);
   });
 
+  function setupStepsResize() {
+    const handle = document.getElementById("steps-divider");
+    const panel = document.getElementById("processing");
+    const resize = (height) => {
+      const limit = Math.max(80, grid.parentElement.clientHeight - 120);
+      const value = Math.round(Math.min(limit, 800, Math.max(80, height)));
+      panel.style.height = `${value}px`;
+      handle.setAttribute("aria-valuenow", String(value));
+      scheduleRender();
+    };
+    let startY;
+    let startHeight;
+    const move = (event) => resize(startHeight - (event.clientY - startY));
+    const finish = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+    };
+    handle.addEventListener("pointerdown", (event) => {
+      startY = event.clientY;
+      startHeight = panel.getBoundingClientRect().height;
+      handle.setPointerCapture(event.pointerId);
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", finish);
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      resize(
+        panel.getBoundingClientRect().height +
+          (event.key === "ArrowUp" ? 10 : -10),
+      );
+    });
+  }
+
   function setupResize() {
     let startX;
     let startWidth;
@@ -827,8 +866,6 @@
       const target = targetFromEvent(event);
       if (!target) return;
       event.preventDefault();
-      if (target.kind === "column" && processing.insertColumn(view, target.col))
-        return;
       grid.focus();
       const mode = event.shiftKey
         ? "extend"
@@ -1144,6 +1181,7 @@
   window.addEventListener("resize", scheduleRender);
   window.addEventListener("message", (event) => {
     const message = event.data;
+    if (message.sqlTables) sqlEditor.setTables(message.sqlTables);
     if (message.type === "workbook") renderWorkbook(message);
     else if (message.type === "tables") updateTables(message.tables);
     else if (message.type === "view") receiveView(message);
@@ -1361,6 +1399,7 @@
   }
 
   setupResize();
+  setupStepsResize();
   setupHeaderOptions();
   setupAnalysis();
   setupSelection();
