@@ -287,7 +287,10 @@
             (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
               items.length,
           );
-      } else if (event.key === "Enter" || event.key === "Tab") {
+      } else if (
+        (event.key === "Enter" && !event.ctrlKey && !event.metaKey) ||
+        event.key === "Tab"
+      ) {
         if (!items.length) return;
         event.preventDefault();
         choose(active);

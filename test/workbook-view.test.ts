@@ -3,7 +3,13 @@ import test from "node:test";
 import ExcelJS from "exceljs";
 import { SheetView } from "../src/view";
 import { WorkbookView } from "../src/workbook-view";
-import { createTable, tablesFromWorkbook } from "../src/workbook";
+import { tablePipeline } from "../src/pipeline";
+import {
+  SQL_SHEET,
+  createTable,
+  sqlFromWorkbook,
+  tablesFromWorkbook,
+} from "../src/workbook";
 
 function fixture() {
   const view = new SheetView(
@@ -183,4 +189,109 @@ test("lists visible tables with their column names for SQL completion", () => {
     name: "Sales",
     columns: ["A", "B"],
   });
+});
+
+function sqlWorkbook() {
+  const views = new Map(
+    [
+      createTable("My Sales", [
+        ["Product", "Units"],
+        ["Pen", 3],
+        ["Book", 1],
+        ["Pen", 2],
+      ]),
+      createTable("Prices", [
+        ["Product", "Price"],
+        ["Pen", 1.5],
+        ["Book", 12],
+      ]),
+    ].map((table) => {
+      const view = new SheetView(table, {
+        columnNames: true,
+        rowLabels: false,
+      });
+      const pipeline = tablePipeline(view.processing());
+      if (table.name === "My Sales")
+        pipeline.tables.push({ source: "$source", name: "revenue" });
+      view.setPipeline(pipeline);
+      return [table.name, view];
+    }),
+  );
+  const workbook = new WorkbookView(["My Sales", "Prices"], (sheet) =>
+    views.get(sheet)!,
+  );
+  return { views, workbook };
+}
+
+test("runs SQL over the sheets with SQLite and keeps the script", () => {
+  const { views, workbook } = sqlWorkbook();
+  const sales = views.get("My Sales")!;
+  const script = [
+    'units = SELECT Product, sum(Units) AS units FROM "My Sales" GROUP BY Product;',
+    "revenue = SELECT u.Product, u.units * p.Price AS revenue",
+    "FROM units u JOIN Prices p ON p.Product = u.Product ORDER BY revenue DESC",
+  ].join("\n");
+  workbook.runSql("My Sales", "revenue", script);
+  assert.deepEqual(sales.exportTable("revenue").rows, [
+    ["Product", "revenue"],
+    ["Book", 12],
+    ["Pen", 7.5],
+  ]);
+  assert.equal(
+    tablePipeline(sales.processing()).tables.find(
+      (target) => target.name === "revenue",
+    )?.sql,
+    script,
+  );
+  assert.deepEqual(workbook.sqlTables()[1], {
+    name: "revenue",
+    columns: ["Product", "revenue"],
+  });
+
+  assert.equal(sales.selectedTable(), "$source");
+  sales.editCell(1, 1, 10, sales.version);
+  workbook.runSql("My Sales", "revenue", script);
+  assert.deepEqual(sales.exportTable("revenue").rows[1], ["Book", 120]);
+
+  assert.throws(
+    () => workbook.runSql("My Sales", "revenue", "SELECT 1"),
+    /expected name = <sql>/,
+  );
+  assert.throws(
+    () => workbook.runSql("My Sales", "revenue", "r = SELECT * FROM revenue"),
+    /no such table: revenue/,
+  );
+  assert.throws(
+    () => workbook.runSql("My Sales", "revenue", 'r = DELETE FROM "My Sales"'),
+    /read-only/,
+  );
+  assert.deepEqual(sales.exportTable("revenue").rows[1], ["Book", 120]);
+  assert.deepEqual(workbook.runAllSql(), new Map());
+});
+
+test("saves SQL scripts in a very hidden sheet that is not read as data", async () => {
+  const { workbook } = sqlWorkbook();
+  workbook.runSql(
+    "My Sales",
+    "revenue",
+    'r = SELECT count(*) AS n FROM "My Sales"',
+  );
+  const saved = new ExcelJS.Workbook();
+  await saved.xlsx.load(await workbook.workbook().xlsx.writeBuffer());
+  assert.equal(saved.getWorksheet(SQL_SHEET)!.state, "veryHidden");
+  assert.deepEqual(
+    tablesFromWorkbook(saved).map(({ name, rows }) => [name, rows.length]),
+    [
+      ["My Sales", 4],
+      ["revenue", 2],
+      ["Prices", 3],
+    ],
+  );
+  assert.deepEqual(sqlFromWorkbook(saved), [
+    {
+      table: "revenue",
+      source: "My Sales",
+      sql: 'r = SELECT count(*) AS n FROM "My Sales"',
+    },
+  ]);
 });

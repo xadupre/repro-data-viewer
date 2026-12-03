@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import ExcelJS from "exceljs";
 import { computeCorrelation, computeHistograms } from "./analysis";
-import { parsePipeline, tablePipeline } from "./pipeline";
+import { SOURCE_TABLE, parsePipeline, tablePipeline } from "./pipeline";
 import { PipelineStore } from "./pipeline-store";
 import { Selection, SheetView, SortKey } from "./view";
 import { WorkbookView } from "./workbook-view";
@@ -13,8 +13,10 @@ import {
   Table,
   createRangeWorkbook,
   detectHeaders,
+  SavedSql,
   getSheetInfo,
   parseCellInput,
+  sqlFromWorkbook,
   tableFromCsv,
   tablesFromJson,
   tablesFromWorkbook,
@@ -45,6 +47,8 @@ class ExcelDocument implements vscode.CustomDocument {
     readonly tables: Table[],
     readonly modifiedAt: number,
     readonly size: number,
+    /** SQL tables saved in the workbook, with their last saved values. */
+    readonly sqlTables: (SavedSql & { source: string; data: Table })[] = [],
   ) {}
 
   dispose(): void {
@@ -64,6 +68,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       throw new Error("Only local files are supported.");
     const stat = await fs.stat(uri.fsPath);
     let tables: Table[];
+    let sqlTables: ConstructorParameters<typeof ExcelDocument>[4] = [];
     const name = path.basename(uri.fsPath, path.extname(uri.fsPath));
     if (isCsv(uri)) {
       tables = [tableFromCsv(name, await fs.readFile(uri.fsPath, "utf8"))];
@@ -73,8 +78,28 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.readFile(uri.fsPath);
       tables = tablesFromWorkbook(workbook);
+      const sheets = new Map(tables.map((table) => [table.name, table]));
+      const restored = new Set<string>();
+      for (const item of sqlFromWorkbook(workbook)) {
+        const data = sheets.get(item.table);
+        if (!data || restored.has(item.table)) continue;
+        restored.add(item.table);
+        sqlTables.push({ ...item, source: item.source ?? "", data });
+      }
+      tables = tables.filter((table) => !restored.has(table.name));
+      // A SQL table belongs to its source sheet, or to the first sheet.
+      sqlTables = sqlTables.map((item) => ({
+        ...item,
+        source: tables.some((table) => table.name === item.source)
+          ? item.source
+          : (tables[0]?.name ?? ""),
+      }));
+      if (!tables.length) {
+        tables = sqlTables.map((item) => item.data);
+        sqlTables = [];
+      }
     }
-    return new ExcelDocument(uri, tables, stat.mtimeMs, stat.size);
+    return new ExcelDocument(uri, tables, stat.mtimeMs, stat.size, sqlTables);
   }
 
   async resolveCustomEditor(
@@ -120,6 +145,30 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         }
         if (view.processing().version !== 4)
           view.setPipeline(tablePipeline(view.processing()));
+        const restored = document.sqlTables.filter(
+          (item) => item.source === sheet,
+        );
+        if (restored.length) {
+          const pipeline = tablePipeline(view.processing());
+          for (const item of restored) {
+            view.setSqlResult(item.table, item.data);
+            if (!pipeline.tables.some((target) => target.name === item.table))
+              pipeline.tables.push({
+                source: SOURCE_TABLE,
+                name: item.table,
+                sql: item.sql,
+              });
+          }
+          try {
+            view.setPipeline(pipeline);
+          } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            restoreErrors.set(
+              sheet,
+              `SQL tables saved in the workbook were not restored: ${error.message}`,
+            );
+          }
+        }
         views.set(sheet, view);
       }
       return view;
@@ -154,20 +203,25 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         pipelineError: restoreErrors.get(sheet),
       });
 
-    const applyPipeline = async (
+    const applyPipeline = (sheet: unknown, input: unknown, result?: unknown) =>
+      applyChange(sheet, (view) => {
+        view.setPipeline(tablePipeline(parsePipeline(input)));
+        if (typeof result === "string" && view.tableNames().includes(result))
+          view.setTable(result);
+      });
+    const applyChange = async (
       sheet: unknown,
-      input: unknown,
-      result?: unknown,
+      change: (view: SheetView) => void,
     ) => {
       if (typeof sheet !== "string") throw new Error("Missing sheet.");
       const view = getView(sheet);
       if (view.hasResultEdits()) {
         const answer = await vscode.window.showWarningMessage(
-          "Replay will replace manual edits to result tables. Save the visible data first if you want to keep those edits.",
+          "This will replace manual edits to result tables. Save the visible data first if you want to keep those edits.",
           { modal: true },
-          "Replay",
+          "Continue",
         );
-        if (answer !== "Replay") {
+        if (answer !== "Continue") {
           await panel.webview.postMessage({
             type: "pipeline-cancelled",
             sheet,
@@ -175,9 +229,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
           return;
         }
       }
-      view.setPipeline(tablePipeline(parsePipeline(input)));
-      if (typeof result === "string" && view.tableNames().includes(result))
-        view.setTable(result);
+      change(view);
       restoreErrors.delete(sheet);
       await postView(sheet, view);
       try {
@@ -204,6 +256,14 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         try {
           switch (message.type) {
             case "ready":
+              tableList();
+              for (const [sheet, error] of workbookView.runAllSql())
+                restoreErrors.set(
+                  sheet,
+                  [restoreErrors.get(sheet), `SQL failed: ${error}`]
+                    .filter(Boolean)
+                    .join(" "),
+                );
               await panel.webview.postMessage({
                 type: "workbook",
                 name: path.basename(document.uri.fsPath),
@@ -221,6 +281,20 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               await postView(message.sheet as string, view, message.navigation);
               break;
             }
+            case "pipeline-sql":
+              if (
+                typeof message.table !== "string" ||
+                typeof message.sql !== "string"
+              )
+                throw new Error("Missing table or SQL.");
+              await applyChange(message.sheet, () =>
+                workbookView.runSql(
+                  message.sheet as string,
+                  message.table as string,
+                  message.sql as string,
+                ),
+              );
+              break;
             case "pipeline":
             case "pipeline-replay":
               await applyPipeline(
@@ -496,11 +570,14 @@ function renderHtml(
       <div id="processing-body" hidden>
       <fieldset id="pipeline-controls" disabled>
       <div class="sql-field">
-        <textarea id="pipeline-sql" rows="4" spellcheck="false" placeholder="name = SELECT @…;" title="Statements name = &lt;sql&gt; separated by ;. The table is the result of the last statement. Type @ to insert a table.column reference." aria-label="SQL" aria-autocomplete="list" aria-controls="sql-completion" aria-expanded="false"></textarea>
+        <textarea id="pipeline-sql" rows="4" spellcheck="false" placeholder="name = SELECT @…;" title="Statements name = &lt;sql&gt; separated by ;. The table is the result of the last statement. Type @ to insert a table.column reference, Ctrl+Enter to run." aria-label="SQL" aria-autocomplete="list" aria-controls="sql-completion" aria-expanded="false"></textarea>
         <div id="sql-completion" role="listbox" aria-label="Columns" hidden></div>
       </div>
       <p id="sql-error" role="alert" hidden></p>
-      <p class="processing-hint">Write <code>name = &lt;sql&gt;</code> statements separated by <code>;</code>. The table is the result of the last statement.</p>
+      <div class="sql-actions">
+        <button type="button" id="pipeline-run" title="Run the SQL (Ctrl+Enter)">Run</button>
+        <p class="processing-hint">Write <code>name = &lt;sql&gt;</code> statements separated by <code>;</code>. The table is the result of the last statement.</p>
+      </div>
       </fieldset>
       <p id="pipeline-status" role="status" aria-live="polite"></p>
       <p id="pipeline-error" role="alert" hidden></p>

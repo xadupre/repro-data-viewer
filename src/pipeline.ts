@@ -78,6 +78,8 @@ interface LegacyPipeline {
 export interface TableTarget {
   source: string;
   name: string;
+  /** `name = <sql>; ...` script whose last statement gives the table. */
+  sql?: string;
 }
 
 export interface TablePipeline {
@@ -330,7 +332,9 @@ export function parsePipeline(input: unknown): Pipeline {
   const names = new Set([SOURCE_TABLE]);
   const tables = data.tables.map((raw): TableTarget => {
     const target = record(raw);
-    exactKeys(target, ["source", "name"]);
+    exactKeys(target, ["source", "name", "sql"]);
+    if (target.sql !== undefined && typeof target.sql !== "string")
+      throw new Error("A table SQL script must be text.");
     if (typeof target.source !== "string" || !names.has(target.source))
       throw new Error(
         "A table source must be the original or an earlier result.",
@@ -343,7 +347,11 @@ export function parsePipeline(input: unknown): Pipeline {
     )
       throw new Error("Each result table needs a non-empty, unique name.");
     names.add(target.name);
-    return { source: target.source, name: target.name };
+    return {
+      source: target.source,
+      name: target.name,
+      ...(target.sql?.trim() ? { sql: target.sql } : {}),
+    };
   });
   for (const step of steps)
     if (
@@ -450,6 +458,20 @@ export interface PipelineTable {
   columnNames: boolean;
   rowLabels: boolean;
   pivoted: boolean;
+}
+
+/** A table whose first row holds the column names, as returned by SQL. */
+export function namedTable(data: Table): PipelineTable {
+  const columns = Array.from({ length: data.columnCount }, (_, index) => index);
+  return {
+    data,
+    columns,
+    indices: new Map(columns.map((index) => [index, index])),
+    rows: null,
+    columnNames: true,
+    rowLabels: false,
+    pivoted: false,
+  };
 }
 
 export interface PipelineColumn {
@@ -589,6 +611,7 @@ export function runPipelineTables(
     output: PipelineTable,
     boundStep: PipelineStep,
   ) => void,
+  sqlResults?: ReadonlyMap<string, Table>,
 ): Map<string, PipelineTable> {
   const tables = new Map<string, PipelineTable>([
     [
@@ -623,13 +646,20 @@ export function runPipelineTables(
       : indexed.map(([index, step]) => ({ index, step }));
   for (const operation of operations) {
     if ("target" in operation) {
-      const { name, source } = operation.target;
+      const { name, source, sql } = operation.target;
       const input = tables.get(source);
       if (!input || tables.has(name))
         throw new Error(
           `Invalid result table "${name}" or source "${source}".`,
         );
-      tables.set(name, input);
+      tables.set(
+        name,
+        sql
+          ? namedTable(
+              sqlResults?.get(name) ?? { name, rows: [], columnCount: 0 },
+            )
+          : input,
+      );
       continue;
     }
     const { index, step } = operation;

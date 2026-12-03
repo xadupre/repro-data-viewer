@@ -48,7 +48,23 @@ export function createTable(name: string, rows: CellValue[][]): Table {
   return { name, rows, columnCount };
 }
 
-export function createTablesWorkbook(tables: Table[]): ExcelJS.Workbook {
+/** Very hidden sheet holding the SQL scripts of the derived tables. */
+export const SQL_SHEET = "_reprodataviewer_sql";
+const sqlHeader = ["table", "source", "sql"];
+const maxCellText = 32767;
+
+/** SQL table saved in a workbook: sheet names of the table and its source. */
+export interface SavedSql {
+  table: string;
+  source: string | null;
+  sql: string;
+}
+
+/** `sql` refers to tables by index; `source` is the sheet it belongs to. */
+export function createTablesWorkbook(
+  tables: Table[],
+  sql: { table: number; source: number | null; sql: string }[] = [],
+): ExcelJS.Workbook {
   if (!tables.length) throw new Error("No visible tables to save.");
   const names = uniqueSheetNames(
     tables.map((table) => safeSheetName(table.name, "Table")),
@@ -57,24 +73,60 @@ export function createTablesWorkbook(tables: Table[]): ExcelJS.Workbook {
   tables.forEach((table, index) => {
     workbook.addWorksheet(names[index]!).addRows(table.rows);
   });
+  if (sql.length) {
+    const sheet = workbook.addWorksheet(SQL_SHEET, { state: "veryHidden" });
+    sheet.addRow(sqlHeader);
+    for (const item of sql) {
+      if (item.sql.length > maxCellText)
+        throw new Error(
+          `The SQL of "${names[item.table]}" is longer than ${maxCellText} characters.`,
+        );
+      sheet.addRow([
+        names[item.table]!,
+        item.source === null ? null : names[item.source]!,
+        item.sql,
+      ]);
+    }
+  }
   return workbook;
 }
 
-export function tablesFromWorkbook(workbook: ExcelJS.Workbook): Table[] {
-  return workbook.worksheets.map((sheet) => {
-    const columnCount = sheet.columnCount;
-    const rows: CellValue[][] = Array.from(
-      { length: sheet.rowCount },
-      () => [],
+export function sqlFromWorkbook(workbook: ExcelJS.Workbook): SavedSql[] {
+  const sheet = workbook.getWorksheet(SQL_SHEET);
+  if (!sheet) return [];
+  const result: SavedSql[] = [];
+  sheet.eachRow((row, rowNumber) => {
+    const [table, source, sql] = [1, 2, 3].map((column) =>
+      cellValue(row.getCell(column).value),
     );
-    sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-      const values: CellValue[] = [];
-      for (let column = 1; column <= columnCount; column++)
-        values.push(cellValue(row.getCell(column).value));
-      rows[rowNumber - 1] = values;
+    if (rowNumber === 1 || typeof table !== "string" || typeof sql !== "string")
+      return;
+    result.push({
+      table,
+      source: typeof source === "string" && source ? source : null,
+      sql,
     });
-    return { name: sheet.name, rows, columnCount };
   });
+  return result;
+}
+
+export function tablesFromWorkbook(workbook: ExcelJS.Workbook): Table[] {
+  return workbook.worksheets
+    .filter((sheet) => sheet.name !== SQL_SHEET)
+    .map((sheet) => {
+      const columnCount = sheet.columnCount;
+      const rows: CellValue[][] = Array.from(
+        { length: sheet.rowCount },
+        () => [],
+      );
+      sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+        const values: CellValue[] = [];
+        for (let column = 1; column <= columnCount; column++)
+          values.push(cellValue(row.getCell(column).value));
+        rows[rowNumber - 1] = values;
+      });
+      return { name: sheet.name, rows, columnCount };
+    });
 }
 
 export function getSheetInfo(tables: Table[]): SheetInfo[] {

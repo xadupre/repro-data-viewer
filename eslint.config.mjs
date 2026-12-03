@@ -3,7 +3,7 @@ import globals from "globals";
 import ts from "typescript-eslint";
 
 export default ts.config(
-  { ignores: ["dist/**", "node_modules/**", "*.vsix"] },
+  { ignores: ["dist/**", "node_modules/**", "native/build*/**", "*.vsix"] },
   js.configs.recommended,
   ...ts.configs.recommended,
   {
