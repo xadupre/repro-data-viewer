@@ -92,6 +92,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       vscode.Uri.joinPath(media, "app.css"),
       vscode.Uri.joinPath(media, "processing.js"),
       vscode.Uri.joinPath(media, "number-format.js"),
+      vscode.Uri.joinPath(media, "sql-editor.js"),
     );
 
     const views = new Map<string, SheetView>();
@@ -128,10 +129,6 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       getView,
     );
     const tableList = () => workbookView.tables();
-    const validatedPipeline = (sheet: unknown, input: unknown) => {
-      const pipeline = tablePipeline(parsePipeline(input));
-      return getView(sheet).validatePipeline(pipeline);
-    };
     const postView = (sheet: string, view: SheetView, navigation?: unknown) =>
       panel.webview.postMessage({
         type: "view",
@@ -147,6 +144,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
         sort: view.displaySort(),
         pipeline: view.processing(),
         tables: tableList(),
+        sqlTables: workbookView.sqlTables(),
         navigation,
         activeTable: view.selectedTable(),
         filtered: view.isFiltered(),
@@ -213,6 +211,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
                 size: document.size,
                 sheets: getSheetInfo(document.tables),
                 tables: tableList(),
+                sqlTables: workbookView.sqlTables(),
               });
               break;
             case "view": {
@@ -240,6 +239,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
               await panel.webview.postMessage({
                 type: "tables",
                 tables: tableList(),
+                sqlTables: workbookView.sqlTables(),
               });
               break;
             case "save-workbook": {
@@ -316,55 +316,6 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
                   message.navigation,
                 );
               }
-              break;
-            }
-            case "pipeline-import": {
-              const targets = await vscode.window.showOpenDialog({
-                canSelectMany: false,
-                filters: { "Processing pipelines": ["json"] },
-                openLabel: "Load processing",
-              });
-              if (targets?.[0]) {
-                const text = new TextDecoder().decode(
-                  await vscode.workspace.fs.readFile(targets[0]),
-                );
-                await applyPipeline(message.sheet, JSON.parse(text));
-              } else {
-                await panel.webview.postMessage({
-                  type: "pipeline-cancelled",
-                  sheet: message.sheet,
-                });
-              }
-              break;
-            }
-            case "pipeline-export": {
-              const pipeline = validatedPipeline(
-                message.sheet,
-                message.pipeline,
-              );
-              const target = await vscode.window.showSaveDialog({
-                defaultUri: vscode.Uri.file(
-                  `${document.uri.fsPath}.pipeline.json`,
-                ),
-                filters: { "Processing pipelines": ["json"] },
-                saveLabel: "Save processing",
-              });
-              if (target) {
-                if (target.toString() === document.uri.toString())
-                  throw new Error(
-                    "Choose a different file: processing cannot overwrite the source data.",
-                  );
-                await vscode.workspace.fs.writeFile(
-                  target,
-                  new TextEncoder().encode(
-                    JSON.stringify(pipeline, null, 2) + "\n",
-                  ),
-                );
-              }
-              await panel.webview.postMessage({
-                type: target ? "pipeline-exported" : "pipeline-cancelled",
-                sheet: message.sheet,
-              });
               break;
             }
             case "sort": {
@@ -495,6 +446,7 @@ function renderHtml(
   styleUri: vscode.Uri,
   processingUri: vscode.Uri,
   numberFormatUri: vscode.Uri,
+  sqlEditorUri: vscode.Uri,
 ): string {
   const nonce = randomBytes(18).toString("base64");
   return `<!doctype html>
@@ -524,27 +476,6 @@ function renderHtml(
       <details class="sidebar-section" id="tables-section" open>
         <summary>Tables <span id="table-count"></span><button type="button" id="table-add" aria-label="Add table" disabled>Add</button></summary>
         <nav id="tables" aria-label="Derived tables"></nav>
-        <section id="processing" aria-label="Table operations" hidden>
-        <fieldset id="pipeline-controls" disabled>
-        <div class="processing-actions">
-          <button type="button" id="pipeline-replay">Replay</button>
-          <button type="button" id="pipeline-import">Load pipeline…</button>
-          <button type="button" id="pipeline-export">Export pipeline…</button>
-        </div>
-        <p class="processing-hint">Steps run in order, without changing the source file.</p>
-        <fieldset id="pipeline-visual">
-        <div id="pipeline-target"></div>
-        <div id="pipeline-steps"></div>
-        <div class="processing-actions">
-          <button type="button" id="pipeline-add-filter">Filter</button>
-          <button type="button" id="pipeline-add-columns">Columns</button>
-          <button type="button" id="pipeline-add-pivot">Pivot</button>
-        </div>
-        </fieldset>
-        </fieldset>
-        <p id="pipeline-status" role="status" aria-live="polite"></p>
-        <p id="pipeline-error" role="alert" hidden></p>
-        </section>
       </details>
     </aside>
     <div id="sidebar-divider" class="divider" role="separator" aria-label="Resize worksheet panel" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="600" aria-valuenow="280" tabindex="0"></div>
@@ -558,6 +489,23 @@ function renderHtml(
       <div id="grid" role="grid" aria-label="Worksheet values" tabindex="0">
         <table><thead id="grid-head"></thead><tbody id="grid-body"></tbody></table>
       </div>
+      <div id="steps-divider" class="divider horizontal" role="separator" aria-label="Resize SQL panel" aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="800" aria-valuenow="220" tabindex="0"></div>
+      <section id="processing" aria-label="Table SQL">
+      <h2 id="processing-title">SQL</h2>
+      <p id="processing-empty" class="processing-hint">Select a derived table to edit its SQL.</p>
+      <div id="processing-body" hidden>
+      <fieldset id="pipeline-controls" disabled>
+      <div class="sql-field">
+        <textarea id="pipeline-sql" rows="4" spellcheck="false" placeholder="name = SELECT @…;" title="Statements name = &lt;sql&gt; separated by ;. The table is the result of the last statement. Type @ to insert a table.column reference." aria-label="SQL" aria-autocomplete="list" aria-controls="sql-completion" aria-expanded="false"></textarea>
+        <div id="sql-completion" role="listbox" aria-label="Columns" hidden></div>
+      </div>
+      <p id="sql-error" role="alert" hidden></p>
+      <p class="processing-hint">Write <code>name = &lt;sql&gt;</code> statements separated by <code>;</code>. The table is the result of the last statement.</p>
+      </fieldset>
+      <p id="pipeline-status" role="status" aria-live="polite"></p>
+      <p id="pipeline-error" role="alert" hidden></p>
+      </div>
+      </section>
     </section>
   </main>
   <div id="context-menu" role="menu" hidden>
@@ -595,6 +543,7 @@ function renderHtml(
   </div>
   <script nonce="${nonce}" src="${webview.asWebviewUri(processingUri)}"></script>
   <script nonce="${nonce}" src="${webview.asWebviewUri(numberFormatUri)}"></script>
+  <script nonce="${nonce}" src="${webview.asWebviewUri(sqlEditorUri)}"></script>
   <script nonce="${nonce}" src="${webview.asWebviewUri(scriptUri)}"></script>
 </body>
 </html>`;

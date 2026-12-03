@@ -19,6 +19,14 @@ export class WorkbookView {
     );
   }
 
+  /** Visible tables, named as in the sidebar, with their column names. */
+  sqlTables() {
+    return this.tables().map(({ sheet, table, original }) => ({
+      name: original ? sheet : table,
+      columns: this.getView(sheet).tableColumns(table),
+    }));
+  }
+
   remove(sheet: string, table: string): void {
     if (
       !this.tables().some(

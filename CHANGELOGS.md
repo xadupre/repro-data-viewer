@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Replace the Filter, Columns and Pivot steps, Replay and pipeline load/export
+  with a SQL input in a resizable panel below the grid, where `@` completes
+  `table.column` references, quoted when needed. Scripts are `name = <sql>`
+  statements separated by `;`, shown with separator lines and validated (SQL is
+  not executed yet).
 - Add per-table processing chains with filters, column selections and pivots,
   safe text expressions, workspace persistence and JSON import/export.
 - Separate sheets and derived tables in the sidebar, with one Source/Result

@@ -32,8 +32,10 @@ file in the Explorer and select **Open in ReproDataViewer**.
 1. Select a sheet in the left panel and use the header options above the grid.
 2. Select cells or columns; right-click for formatting, sorting, statistics and
    export options.
-3. Use **Add** under **Tables** to create a derived table, then add operations
-   and click **Replay**.
+3. Use **Add** under **Tables** to create a derived table, then write
+   `name = <sql>` statements separated by `;` in the resizable panel below the
+   grid. The table is the result of the last statement; type `@` to insert a
+   `table.column` reference. SQL is validated but not executed yet.
 
 ## Development
 
