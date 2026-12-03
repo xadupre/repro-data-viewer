@@ -5,14 +5,14 @@
 A VS Code extension for exploring Excel, CSV and JSON files, including large
 worksheets.
 
-![ReproDataViewer showing a worksheet and its sidebar](media/viewer.png)
+![ReproDataViewer showing the sidebar, a derived table and its SQL](media/viewer.png)
 
 ## What you can do
 
 - Browse virtualized sheets, select and sort data, and format numeric columns.
 - Copy or export selections to CSV, Excel or Markdown.
 - Compute histograms and correlations.
-- Create reusable tables with filters, column selections and pivots.
+- Create reusable tables with SQL, calculated columns and pivots.
 - Edit cells and save the visible tables to a new workbook.
 
 Changes are made in the viewer, not to the source file. Existing Excel cell
@@ -43,6 +43,18 @@ file in the Explorer and select **Open in ReproDataViewer**.
    of a table, sheet or earlier variable. **Run** (Ctrl+Enter)
    executes them with SQLite over all visible sheets and tables; the table is
    the result of the last statement.
+
+   For example, with a `Sales` sheet:
+
+   ```sql
+   -- Filter sales, calculate revenue, and sort the result
+   emea = SELECT * FROM Sales
+          WHERE Region = 'EMEA';
+   priced = ADD_COLUMN(emea, Revenue, Units * "Unit price");
+   result = SELECT * FROM priced
+            ORDER BY Revenue DESC
+   ```
+
 4. **Save** writes the visible tables to a new workbook. SQL scripts are kept
    in a very hidden sheet, so Excel still opens the file and the viewer restores
    the SQL tables when it is opened again.
