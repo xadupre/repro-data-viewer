@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ExcelJS from "exceljs";
+import { createSqlEngine } from "../src/sql";
 import { SheetView } from "../src/view";
 import { WorkbookView } from "../src/workbook-view";
 import { tablePipeline } from "../src/pipeline";
@@ -267,6 +268,19 @@ test("runs SQL over the sheets with SQLite and keeps the script", () => {
   );
   assert.deepEqual(sales.exportTable("revenue").rows[1], ["Book", 120]);
   assert.deepEqual(workbook.runAllSql(), new Map());
+});
+
+test("keeps SQLite integers beyond the JavaScript safe range exact", () => {
+  const engine = createSqlEngine();
+  const result = engine.run([
+    {
+      name: "r",
+      sql: "SELECT 9007199254740991 AS safe, 9007199254740993 AS big, -9223372036854775808 AS low, 1.5 AS real",
+    },
+  ]);
+  assert.deepEqual(result.rows, [
+    [9007199254740991, "9007199254740993", "-9223372036854775808", 1.5],
+  ]);
 });
 
 test("saves SQL scripts in a very hidden sheet that is not read as data", async () => {

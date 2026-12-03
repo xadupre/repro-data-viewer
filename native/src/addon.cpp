@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <memory>
+#include <string>
 
 #include "sql_engine.h"
 
@@ -27,8 +28,13 @@ rdv::Value toValue(const Napi::Value &value) {
 }
 
 Napi::Value fromValue(Napi::Env env, const rdv::Value &value) {
-  if (const auto *integer = std::get_if<std::int64_t>(&value))
+  if (const auto *integer = std::get_if<std::int64_t>(&value)) {
+    // A JavaScript number would silently round larger integers; keep the
+    // exact digits as text instead.
+    if (*integer > 9007199254740991LL || *integer < -9007199254740991LL)
+      return Napi::String::New(env, std::to_string(*integer));
     return Napi::Number::New(env, static_cast<double>(*integer));
+  }
   if (const auto *real = std::get_if<double>(&value))
     return Napi::Number::New(env, *real);
   if (const auto *text = std::get_if<std::string>(&value))
