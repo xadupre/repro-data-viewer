@@ -142,9 +142,10 @@ window.createProcessingEditor = (send, onHeaders) => {
       } else if (message.type === "pipeline-saved") {
         info.draft = structuredClone(info.applied);
         info.error = "";
-        for (const table of info.draft.tables)
-          if (info.sqlDrafts?.get(table.name) === table.sql)
-            info.sqlDrafts.delete(table.name);
+        if (info.sqlDrafts)
+          for (const table of info.draft.tables)
+            if (info.sqlDrafts.get(table.name) === table.sql)
+              info.sqlDrafts.delete(table.name);
       } else info.draft = structuredClone(info.applied);
       if (!target()) info.targetName = undefined;
       if (message.sheet === selectedSheet) render();
