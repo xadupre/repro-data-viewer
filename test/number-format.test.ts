@@ -45,6 +45,12 @@ test("formats selected Excel columns in the viewer without changing their values
   const source = fs.readFileSync(path.join(root, "src/extension.ts"), "utf8");
   const body = source.match(/<body>[\s\S]*?<\/body>/)?.[0];
   assert.ok(body);
+  assert.match(body, /<img id="app-logo"[^>]+alt="">/);
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(root, "package.json"), "utf8"),
+  ) as { icon: string };
+  assert.equal(manifest.icon, "media/icon.png");
+  assert.ok(fs.existsSync(path.join(root, manifest.icon)));
   const dom = new JSDOM(body, { runScripts: "outside-only" });
   const { window } = dom;
   const { document } = window;
