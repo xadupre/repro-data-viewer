@@ -35,9 +35,6 @@ file in the Explorer and select **Open in ReproDataViewer**.
 3. Use **Add** under **Tables** to create a derived table, then add operations
    and click **Replay**.
 
-See the [user guide](docs/guide.md) for selections, expressions, pivots, and
-pipeline persistence.
-
 ## Development
 
 ```sh
