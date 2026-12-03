@@ -12,3 +12,6 @@ package-lock.json
 install.sh
 start.sh
 .github/**
+scripts/**
+native/**
+!native/build/Release/sqlengine.node

@@ -87,11 +87,13 @@
     return { statements, separators, errors };
   }
 
-  function createSqlEditor(input, list, errorElement) {
+  function createSqlEditor(input, list, errorElement, describe) {
     let tables = [];
     let items = [];
     let active = 0;
     let start = -1;
+    let described = [];
+    let describeTimer;
     const mirror = document.createElement("div");
     mirror.className = "sql-mirror";
     mirror.setAttribute("aria-hidden", "true");
@@ -143,22 +145,48 @@
       mirror.scrollTop = input.scrollTop;
     }
 
-    function candidates() {
-      const defined = parseSqlScript(input.value)
-        .statements.filter((statement) => statement.end < start)
-        .map((statement) => ({
-          search: statement.name.toLowerCase(),
-          text: identifier(statement.name),
+    /** Statements defined before `position`, with their known columns. */
+    function variablesBefore(position) {
+      return parseSqlScript(input.value)
+        .statements.filter((statement) => statement.end < position)
+        .map(({ name }) => ({
+          name,
+          columns:
+            described.find(
+              (item) => item.name.toLowerCase() === name.toLowerCase(),
+            )?.columns ?? [],
+        }));
+    }
+
+    function atCandidates() {
+      const variables = variablesBefore(start);
+      const name = (item) => ({
+        search: item.name.toLowerCase(),
+        text: identifier(item.name),
+      });
+      const columns = (item) =>
+        item.columns.map((column) => ({
+          search: `${item.name}.${column}`.toLowerCase(),
+          text: `${identifier(item.name)}.${identifier(column)}`,
         }));
       return [
-        ...defined,
-        ...tables.flatMap((table) =>
-          table.columns.map((column) => ({
-            search: `${table.name}.${column}`.toLowerCase(),
-            text: `${identifier(table.name)}.${identifier(column)}`,
-          })),
-        ),
+        ...variables.map(name),
+        ...tables.map(name),
+        ...variables.flatMap(columns),
+        ...tables.flatMap(columns),
       ];
+    }
+
+    /** Columns of a variable, table or sheet, variables first like SQLite. */
+    function columnsOf(owner, position) {
+      const key = owner.toLowerCase();
+      const found = [...variablesBefore(position).reverse(), ...tables].find(
+        (item) => item.name.toLowerCase() === key,
+      );
+      return found?.columns.map((column) => ({
+        search: column.toLowerCase(),
+        text: identifier(column),
+      }));
     }
 
     function validate() {
@@ -225,14 +253,37 @@
     function update() {
       const caret = input.selectionStart;
       const before = input.value.slice(0, caret);
-      const match = /(^|[^\w@])@([^\s@]*)$/.exec(before);
-      if (!match || input.selectionEnd !== caret) {
+      if (input.selectionEnd !== caret) {
         close();
         return;
       }
-      start = caret - match[2].length - 1;
-      const query = match[2].toLowerCase();
-      items = candidates().filter((item) => item.search.includes(query));
+      const at = /(^|[^\w@])@([^\s@]*)$/.exec(before);
+      const dot =
+        /(?:^|[^\w"@.])(?:([A-Za-z_][A-Za-z0-9_]*)|"((?:[^"]|"")*)")\.(\w*)$/.exec(
+          before,
+        );
+      let query;
+      if (at) {
+        start = caret - at[2].length - 1;
+        query = at[2].toLowerCase();
+        items = atCandidates();
+      } else if (dot) {
+        start = caret - dot[3].length;
+        query = dot[3].toLowerCase();
+        items = columnsOf(dot[1] ?? dot[2].replaceAll('""', '"'), start);
+        if (!items) {
+          close();
+          return;
+        }
+      } else {
+        close();
+        return;
+      }
+      // Match the start of a name or of a column.
+      items = items.filter(
+        (item) =>
+          item.search.startsWith(query) || item.search.includes(`.${query}`),
+      );
       list.replaceChildren(
         ...items.map((item, index) => {
           const option = document.createElement("div");
@@ -249,9 +300,7 @@
       if (!items.length) {
         const empty = document.createElement("div");
         empty.className = "sql-completion-empty";
-        empty.textContent = tables.length
-          ? "No matching column."
-          : "No table available.";
+        empty.textContent = "No match.";
         list.append(empty);
       }
       list.hidden = false;
@@ -263,6 +312,9 @@
     input.addEventListener("input", () => {
       validate();
       update();
+      if (!describe) return;
+      clearTimeout(describeTimer);
+      describeTimer = setTimeout(() => describe(input.value), 250);
     });
     input.addEventListener("scroll", () => {
       mirror.scrollTop = input.scrollTop;
@@ -287,7 +339,10 @@
             (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
               items.length,
           );
-      } else if (event.key === "Enter" || event.key === "Tab") {
+      } else if (
+        (event.key === "Enter" && !event.ctrlKey && !event.metaKey) ||
+        event.key === "Tab"
+      ) {
         if (!items.length) return;
         event.preventDefault();
         choose(active);
@@ -301,6 +356,12 @@
     return {
       setTables(value) {
         tables = value;
+        if (!list.hidden) update();
+      },
+      /** Columns of the script's variables, computed by the extension. */
+      setVariables(sql, value) {
+        if (sql !== input.value) return;
+        described = value;
         if (!list.hidden) update();
       },
       validate,

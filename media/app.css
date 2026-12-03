@@ -194,6 +194,13 @@ dd {
   opacity: 0.6;
 }
 
+.sql-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 #sql-error {
   margin: 4px 0 0;
   color: var(--vscode-errorForeground);
@@ -235,7 +242,8 @@ dd {
 }
 
 #workbook-save,
-#table-add {
+#table-add,
+#pipeline-run {
   padding: 2px 4px;
   color: var(--vscode-descriptionForeground);
   background: transparent;
@@ -246,20 +254,23 @@ dd {
 }
 
 #workbook-save:hover:not(:disabled),
-#table-add:hover:not(:disabled) {
+#table-add:hover:not(:disabled),
+#pipeline-run:hover:not(:disabled) {
   color: var(--vscode-foreground);
   background: var(--vscode-list-hoverBackground);
 }
 
 #workbook-save:disabled,
-#table-add:disabled {
+#table-add:disabled,
+#pipeline-run:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
 #processing textarea:focus-visible,
 #workbook-save:focus-visible,
-#table-add:focus-visible {
+#table-add:focus-visible,
+#pipeline-run:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: 1px;
 }

@@ -10,7 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: windows-latest
+            target: win32-x64
+          - os: macos-latest
+            target: darwin-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +30,16 @@ jobs:
         run: npm run format:check
       - if: runner.os == 'Linux'
         run: npm run lint
+      - name: C++ engine tests
+        shell: bash
+        run: |
+          cmake -S native -B native/build-tests -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build-tests --config Release --parallel
+          ctest --test-dir native/build-tests -C Release --output-on-failure
       - run: npm test
-      - if: runner.os == 'Linux'
-        run: npm run package
+      # The native addon is platform specific, so each platform gets its own package.
+      - run: npx vsce package --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reprodataviewer-${{ matrix.target }}
+          path: "*.vsix"

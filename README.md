@@ -34,13 +34,24 @@ file in the Explorer and select **Open in ReproDataViewer**.
    export options.
 3. Use **Add** under **Tables** to create a derived table, then write
    `name = <sql>` statements separated by `;` in the resizable panel below the
-   grid. The table is the result of the last statement; type `@` to insert a
-   `table.column` reference. SQL is validated but not executed yet.
+   grid. Type `@` to insert a table, sheet, variable or `table.column`, and
+   `name.` to list the columns of a table, sheet or earlier variable. **Run**
+   (Ctrl+Enter)
+   executes them with SQLite over all visible sheets and tables; the table is
+   the result of the last statement.
+4. **Save** writes the visible tables to a new workbook. SQL scripts are kept
+   in a very hidden sheet, so Excel still opens the file and the viewer restores
+   the SQL tables when it is opened again.
 
 ## Development
 
+SQL runs in a C++ Node addon (`native/`) built with CMake through
+`cmake-js`; it statically links the SQLite amalgamation downloaded at configure
+time. A C++17 compiler and CMake 3.20+ are required.
+
 ```sh
 npm ci
+npm run build:native
 npm test
 npm run lint
 npm run package

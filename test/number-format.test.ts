@@ -226,6 +226,15 @@ test("formats selected Excel columns in the viewer without changing their values
   const replay = messages[messages.length - 1]!;
   assert.equal(replay.type, "pipeline-replay");
   assert.equal(replay.result, "my_sales_result");
+  const controls = document.getElementById(
+    "pipeline-controls",
+  ) as HTMLFieldSetElement;
+  assert.equal(controls.disabled, true);
+  views.get("My Sales")!.setPipeline(replay.pipeline);
+  showView("My Sales");
+  send({ type: "pipeline-saved", sheet: "My Sales" });
+  assert.equal(controls.disabled, false);
+  assert.equal(document.getElementById("pipeline-status")!.textContent, "");
   dom.window.close();
 });
 

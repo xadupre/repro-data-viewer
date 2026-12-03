@@ -81,6 +81,8 @@ export class SheetView {
   private activeRowLabels = false;
   private activePivot = false;
   private stepColumns: (PipelineColumn[] | null)[] = [];
+  /** Last result of each SQL table, kept until the next successful run. */
+  private sqlResults = new Map<string, Table>();
   /** Sort keys in sheet columns. */
   private sortKeys: { column: number; descending: boolean }[] = [];
   /** Sheet row of each display row when sorted. */
@@ -212,6 +214,7 @@ export class SheetView {
         )
           previews[index] = pipelineColumns(output);
       },
+      this.sqlResults,
     );
     return { pipeline, results, previews };
   }
@@ -231,23 +234,57 @@ export class SheetView {
     );
   }
 
+  setSqlResult(name: string, table: Table): void {
+    this.sqlResults.set(name, table);
+  }
+
+  /** Table object of a result; it changes whenever the table content changes. */
+  tableSnapshot(name: string): PipelineTable | undefined {
+    return this.pipelineTables.get(name);
+  }
+
+  /** Columns and rows of a table, in source order, for the SQL engine. */
+  sqlData(name: string): { columns: string[]; rows: CellValue[][] } {
+    const result = this.pipelineTables.get(name);
+    if (!result) throw new Error(`Table "${name}" does not exist.`);
+    const indices = result.columns.map((ref) => result.indices.get(ref)!);
+    const offset = result.columnNames && result.data.rows.length ? 1 : 0;
+    const count =
+      result.rows?.length ?? Math.max(0, result.data.rows.length - offset);
+    const rows: CellValue[][] = [];
+    for (let row = 0; row < count; row++) {
+      const source = result.rows?.[row] ?? row + offset;
+      rows.push(indices.map((column) => cell(result.data, source, column)));
+    }
+    return { columns: this.tableColumns(name), rows };
+  }
+
   tableNames(): string[] {
     return [...this.pipelineTables.keys()];
   }
 
-  /** Column names of a table: their name when used, their letter otherwise. */
+  /**
+   * Unique column names of a table: their name when used, their letter
+   * otherwise, with a numeric suffix for repeated names.
+   */
   tableColumns(name: string): string[] {
     const result = this.pipelineTables.get(name);
     if (!result) throw new Error(`Table "${name}" does not exist.`);
+    const used = new Set<string>();
     return result.columns.map((ref) => {
       const index = result.indices.get(ref)!;
       const value =
         result.columnNames && result.data.rows.length
           ? cell(result.data, 0, index)
           : null;
-      return value === null || value === ""
-        ? columnLetter(index)
-        : String(value);
+      const base =
+        value === null || value === "" ? columnLetter(index) : String(value);
+      // SQLite column names are case-insensitive.
+      let unique = base;
+      for (let suffix = 2; used.has(unique.toLowerCase()); suffix++)
+        unique = `${base}_${suffix}`;
+      used.add(unique.toLowerCase());
+      return unique;
     });
   }
 

@@ -5,6 +5,8 @@ window.createProcessingEditor = (send, onHeaders) => {
   const title = document.getElementById("processing-title");
   const status = document.getElementById("pipeline-status");
   const error = document.getElementById("pipeline-error");
+  const sqlInput = document.getElementById("pipeline-sql");
+  let shownSql;
   const states = new Map();
   let selectedSheet;
   const state = () => states.get(selectedSheet);
@@ -31,6 +33,17 @@ window.createProcessingEditor = (send, onHeaders) => {
     title.textContent = table ? `SQL · ${table.name}` : "SQL";
     body.hidden = !table;
     empty.hidden = !!table;
+    const text = table
+      ? (info.sqlDrafts?.get(table.name) ?? table.sql ?? "")
+      : "";
+    const key = `${selectedSheet}\0${table?.name}\0${text}`;
+    if (key !== shownSql) {
+      shownSql = key;
+      if (sqlInput.value !== text) {
+        sqlInput.value = text;
+        sqlInput.dispatchEvent(new Event("input"));
+      }
+    }
     if (info?.draft) onHeaders(info.draft.headers);
     updateStatus();
   }
@@ -49,6 +62,39 @@ window.createProcessingEditor = (send, onHeaders) => {
       pipeline: info.draft,
     });
   }
+
+  function runSql() {
+    const info = state();
+    const table = target();
+    if (!table || info.pending) return;
+    info.pending = true;
+    info.error = "";
+    info.status = "Running SQL…";
+    updateStatus();
+    send({
+      type: "pipeline-sql",
+      sheet: selectedSheet,
+      table: table.name,
+      sql: sqlInput.value,
+    });
+  }
+
+  sqlInput.addEventListener("input", () => {
+    const info = state();
+    const table = target();
+    if (!table) return;
+    info.sqlDrafts ??= new Map();
+    if (sqlInput.value === (table.sql ?? "")) info.sqlDrafts.delete(table.name);
+    else info.sqlDrafts.set(table.name, sqlInput.value);
+    shownSql = `${selectedSheet}\0${table.name}\0${sqlInput.value}`;
+  });
+  sqlInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      runSql();
+    }
+  });
+  document.getElementById("pipeline-run").addEventListener("click", runSql);
 
   return {
     createTable(source) {
@@ -96,6 +142,10 @@ window.createProcessingEditor = (send, onHeaders) => {
       } else if (message.type === "pipeline-saved") {
         info.draft = structuredClone(info.applied);
         info.error = "";
+        if (info.sqlDrafts)
+          for (const table of info.draft.tables)
+            if (info.sqlDrafts.get(table.name) === table.sql)
+              info.sqlDrafts.delete(table.name);
       } else info.draft = structuredClone(info.applied);
       if (!target()) info.targetName = undefined;
       if (message.sheet === selectedSheet) render();

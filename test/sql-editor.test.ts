@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 
 const root = path.resolve(__dirname, "../..");
 
-test("@ opens a table.column completion list in the SQL input", () => {
+test("@ and name. open completion lists in the SQL input", async () => {
   const dom = new JSDOM(
     '<textarea id="sql"></textarea><div id="list" hidden></div><p id="error" hidden></p>',
     { runScripts: "outside-only" },
@@ -25,9 +25,16 @@ test("@ opens a table.column completion list in the SQL input", () => {
         input: HTMLElement,
         list: HTMLElement,
         error: HTMLElement,
-      ) => { setTables: (tables: unknown) => void };
+        describe: (sql: string) => void,
+      ) => {
+        setTables: (tables: unknown) => void;
+        setVariables: (sql: string, variables: unknown) => void;
+      };
     }
-  ).createSqlEditor(input, list, document.getElementById("error")!);
+  ).createSqlEditor(input, list, document.getElementById("error")!, (sql) =>
+    described.push(sql),
+  );
+  const described: string[] = [];
   editor.setTables([
     { name: "Sales", columns: ["Product", "Units"] },
     { name: "My result", columns: ['Unit "price"', "Total"] },
@@ -46,6 +53,8 @@ test("@ opens a table.column completion list in the SQL input", () => {
   type("SELECT @");
   assert.equal(list.hidden, false);
   assert.deepEqual(options(), [
+    "Sales",
+    '"My result"',
     "Sales.Product",
     "Sales.Units",
     '"My result"."Unit ""price"""',
@@ -76,16 +85,35 @@ test("@ opens a table.column completion list in the SQL input", () => {
   assert.equal(error.hidden, true);
   assert.equal(document.querySelectorAll(".sql-separator").length, 1);
   type(';\n"my-t" = SELECT 3; v = SELECT * FROM @');
-  assert.deepEqual(options().slice(0, 4), [
-    "t",
-    "u",
-    '"my-t"',
-    "Sales.Product",
-  ]);
+  assert.deepEqual(options().slice(0, 4), ["t", "u", '"my-t"', "Sales"]);
   type("my-t");
   assert.deepEqual(options(), ['"my-t"']);
   key("Enter");
   assert.match(input.value, /FROM "my-t"$/);
+
+  input.value = "";
+  type("t = SELECT 1 AS one, 2 AS two;\nu = SELECT * FROM t WHERE t.");
+  assert.equal(list.hidden, false);
+  assert.deepEqual(options(), ["No match."]);
+  editor.setVariables(input.value, [
+    { name: "t", columns: ["one", "two"] },
+    { name: "u", columns: ["one"] },
+  ]);
+  assert.deepEqual(options(), ["one", "two"]);
+  type("tw");
+  key("Enter");
+  assert.match(input.value, /WHERE t\.two$/);
+  type(' AND "My result".');
+  assert.deepEqual(options(), ['"Unit ""price"""', "Total"]);
+  type("To");
+  key("Tab");
+  assert.match(input.value, /AND "My result"\.Total$/);
+  type(" AND x.");
+  assert.equal(list.hidden, true);
+  type(" + @t");
+  assert.deepEqual(options(), ["t", "t.one", "t.two", '"My result".Total']);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(described.at(-1), input.value);
   dom.window.close();
 });
 
