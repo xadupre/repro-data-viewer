@@ -118,6 +118,7 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
       vscode.Uri.joinPath(media, "processing.js"),
       vscode.Uri.joinPath(media, "number-format.js"),
       vscode.Uri.joinPath(media, "sql-editor.js"),
+      vscode.Uri.joinPath(media, "icon.png"),
     );
 
     const views = new Map<string, SheetView>();
@@ -546,6 +547,7 @@ function renderHtml(
   processingUri: vscode.Uri,
   numberFormatUri: vscode.Uri,
   sqlEditorUri: vscode.Uri,
+  iconUri: vscode.Uri,
 ): string {
   const nonce = randomBytes(18).toString("base64");
   return `<!doctype html>
@@ -553,12 +555,12 @@ function renderHtml(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource};">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${webview.cspSource}; img-src ${webview.cspSource};">
   <link rel="stylesheet" href="${webview.asWebviewUri(styleUri)}">
   <title>ReproDataViewer</title>
 </head>
 <body>
-  <header><strong>ReproDataViewer</strong><span id="filename">Loading workbook…</span></header>
+  <header><img id="app-logo" src="${webview.asWebviewUri(iconUri)}" alt=""><strong>ReproDataViewer</strong><span id="filename">Loading workbook…</span></header>
   <main>
     <aside id="sidebar" aria-label="Workbook information and worksheets">
       <div class="processing-actions">
