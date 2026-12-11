@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import ExcelJS from "exceljs";
 
 export type CellValue = string | number | boolean | null;
@@ -51,6 +52,17 @@ export function createTable(name: string, rows: CellValue[][]): Table {
 export async function readWorkbook(
   filePath: string,
 ): Promise<ExcelJS.Workbook> {
+  const handle = await fs.open(filePath, "r");
+  const signature = Buffer.alloc(4);
+  try {
+    await handle.read(signature, 0, 4, 0);
+  } finally {
+    await handle.close();
+  }
+  if (!signature.equals(Buffer.from("PK\x03\x04", "latin1")))
+    throw new Error(
+      `${filePath} is not an Excel workbook: .xlsx files are ZIP archives but this file is not.`,
+    );
   const workbook = new ExcelJS.Workbook();
   // ExcelJS cannot resolve absolute table relationships; only cell values are used.
   await workbook.xlsx.readFile(filePath, { ignoreNodes: ["tableParts"] });

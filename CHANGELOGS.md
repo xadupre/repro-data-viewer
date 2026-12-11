@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a clear error when an `.xlsx` file is not a ZIP archive instead of
+  the cryptic JSZip "end of central directory" message.
 - Add `PIVOT(...)` and `ADD_COLUMN(...)` SQL statements, SQL syntax
   highlighting, a **Syntax** help panel with examples, and a redesigned SQL
   panel and completion list with kind icons.

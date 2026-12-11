@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import ExcelJS from "exceljs";
@@ -178,6 +179,16 @@ test("reads worksheets from an Excel workbook fixture", async () => {
     ["Notebook", 12, 36.5],
     ["Pen", 30, 15],
   ]);
+});
+
+test("reports a clear error for an .xlsx file that is not a ZIP archive", async () => {
+  const file = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), "rdv-")),
+    "report.xlsx",
+  );
+  fs.writeFileSync(file, "OptimizationReport(iterations=7)\n");
+  await assert.rejects(readWorkbook(file), /is not an Excel workbook/);
+  fs.rmSync(path.dirname(file), { recursive: true });
 });
 
 test("reads worksheets with absolute and relative Excel table relationships", async () => {
