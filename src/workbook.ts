@@ -1,5 +1,7 @@
 import * as fs from "node:fs/promises";
+import { Readable } from "node:stream";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 
 export type CellValue = string | number | boolean | null;
 
@@ -52,89 +54,31 @@ export function createTable(name: string, rows: CellValue[][]): Table {
 export async function readWorkbook(
   filePath: string,
 ): Promise<ExcelJS.Workbook> {
-  await checkWorkbookSignature(filePath);
-  const workbook = new ExcelJS.Workbook();
-  // ExcelJS cannot resolve absolute table relationships; only cell values are used.
-  await workbook.xlsx.readFile(filePath, { ignoreNodes: ["tableParts"] });
-  return workbook;
-}
-
-export async function readWorkbookTables(filePath: string): Promise<Table[]> {
-  await checkWorkbookSignature(filePath);
-  const reader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
-    sharedStrings: "cache",
-    hyperlinks: "ignore",
-    worksheets: "emit",
-    styles: "cache",
-  });
-  const tables: Table[] = [];
-  for await (const sheet of reader) {
-    const name = streamedSheetName(reader, sheet);
-    const rows: CellValue[][] = [];
-    let columnCount = 0;
-    for await (const row of sheet) {
-      const values = Array.from({ length: row.cellCount }, (_, column) =>
-        cellValue(row.getCell(column + 1).value),
-      );
-      rows[row.number - 1] = values;
-      columnCount = Math.max(columnCount, values.length);
-    }
-    tables.push({
-      name,
-      rows: Array.from({ length: rows.length }, (_, row) =>
-        Array.from(
-          { length: columnCount },
-          (_, column) => rows[row]?.[column] ?? null,
-        ),
-      ),
-      columnCount,
-    });
-  }
-  return tables;
-}
-
-function streamedSheetName(
-  reader: ExcelJS.stream.xlsx.WorkbookReader,
-  sheet: ExcelJS.stream.xlsx.WorksheetReader,
-): string {
-  const worksheet = sheet as ExcelJS.stream.xlsx.WorksheetReader & {
-    id: number;
-    name: string;
-  };
-  const metadata = reader as ExcelJS.stream.xlsx.WorkbookReader & {
-    workbookRels?: { Id: string; Target: string }[];
-    model: ExcelJS.WorkbookModel;
-  };
-  const modelSheets = metadata.model.sheets as (ExcelJS.WorksheetModel & {
-    rId: string;
-  })[];
-  if (worksheet.name !== `Sheet${worksheet.id}`) return worksheet.name;
-  const namedSheet = modelSheets.find((item) => item.name === worksheet.name);
-  if (namedSheet) return namedSheet.name;
-  const relationship = metadata.workbookRels?.find((item) => {
-    const match = /(?:^|\/)sheet(\d+)\.xml$/.exec(item.Target);
-    return match?.[1] === String(worksheet.id);
-  });
-  const name = modelSheets.find((item) => item.rId === relationship?.Id)?.name;
-  if (!name)
-    throw new Error(
-      `Could not find the workbook name for worksheet ${worksheet.id}.`,
-    );
-  return name;
-}
-
-async function checkWorkbookSignature(filePath: string): Promise<void> {
-  const handle = await fs.open(filePath, "r");
-  const signature = Buffer.alloc(4);
-  try {
-    await handle.read(signature, 0, 4, 0);
-  } finally {
-    await handle.close();
-  }
-  if (!signature.equals(Buffer.from("PK\x03\x04", "latin1")))
+  const contents = await fs.readFile(filePath);
+  if (!contents.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1")))
     throw new Error(
       `${filePath} is not an Excel workbook: .xlsx files are ZIP archives but this file is not.`,
     );
+
+  // ignoreNodes skips worksheet references, but ExcelJS still parses drawing parts.
+  const archive = await JSZip.loadAsync(contents);
+  const drawingParts = Object.keys(archive.files).filter((name) =>
+    /^xl\/drawings\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels)$/.test(name),
+  );
+  for (const name of drawingParts) archive.remove(name);
+  const data = drawingParts.length
+    ? await archive.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+      })
+    : contents;
+
+  const workbook = new ExcelJS.Workbook();
+  // ExcelJS cannot resolve absolute table relationships; only cell values are used.
+  await workbook.xlsx.read(Readable.from([data]), {
+    ignoreNodes: ["tableParts", "drawing"],
+  });
+  return workbook;
 }
 
 /** Very hidden sheet holding the SQL scripts of the derived tables. */
@@ -183,25 +127,12 @@ export function createTablesWorkbook(
 export function sqlFromWorkbook(workbook: ExcelJS.Workbook): SavedSql[] {
   const sheet = workbook.getWorksheet(SQL_SHEET);
   if (!sheet) return [];
-  const rows: CellValue[][] = [];
+  const result: SavedSql[] = [];
   sheet.eachRow((row, rowNumber) => {
-    rows[rowNumber - 1] = [1, 2, 3].map((column) =>
+    const [table, source, sql] = [1, 2, 3].map((column) =>
       cellValue(row.getCell(column).value),
     );
-  });
-  return sqlFromRows(rows);
-}
-
-export function sqlFromTables(tables: Table[]): SavedSql[] {
-  const table = tables.find(({ name }) => name === SQL_SHEET);
-  return table ? sqlFromRows(table.rows) : [];
-}
-
-function sqlFromRows(rows: CellValue[][]): SavedSql[] {
-  const result: SavedSql[] = [];
-  rows.forEach((row, rowNumber) => {
-    const [table, source, sql] = row;
-    if (rowNumber === 0 || typeof table !== "string" || typeof sql !== "string")
+    if (rowNumber === 1 || typeof table !== "string" || typeof sql !== "string")
       return;
     result.push({
       table,
