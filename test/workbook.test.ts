@@ -12,6 +12,9 @@ import {
   parseCsv,
   parseCellInput,
   readWorkbook,
+  readWorkbookTables,
+  SQL_SHEET,
+  sqlFromTables,
   tableFromCsv,
   tablesFromJson,
   tablesFromWorkbook,
@@ -181,6 +184,35 @@ test("reads worksheets from an Excel workbook fixture", async () => {
   ]);
 });
 
+test("streams worksheet values without loading an ExcelJS workbook", async () => {
+  for (const fixture of ["viewer-test.xlsx", "table-relationships.xlsx"]) {
+    const file = path.join(__dirname, `../../test/fixtures/${fixture}`);
+    const workbook = await readWorkbook(file);
+    assert.deepEqual(
+      await readWorkbookTables(file),
+      tablesFromWorkbook(workbook),
+    );
+  }
+});
+
+test("reads saved SQL scripts from streamed worksheet tables", () => {
+  assert.deepEqual(
+    sqlFromTables([
+      createTable(SQL_SHEET, [
+        ["table", "source", "sql"],
+        ["Filtered", "Sales", "SELECT * FROM Sales"],
+      ]),
+    ]),
+    [
+      {
+        table: "Filtered",
+        source: "Sales",
+        sql: "SELECT * FROM Sales",
+      },
+    ],
+  );
+});
+
 test("reports a clear error for an .xlsx file that is not a ZIP archive", async () => {
   const file = path.join(
     fs.mkdtempSync(path.join(os.tmpdir(), "rdv-")),
@@ -188,6 +220,7 @@ test("reports a clear error for an .xlsx file that is not a ZIP archive", async 
   );
   fs.writeFileSync(file, "OptimizationReport(iterations=7)\n");
   await assert.rejects(readWorkbook(file), /is not an Excel workbook/);
+  await assert.rejects(readWorkbookTables(file), /is not an Excel workbook/);
   fs.rmSync(path.dirname(file), { recursive: true });
 });
 

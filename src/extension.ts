@@ -15,11 +15,11 @@ import {
   SavedSql,
   getSheetInfo,
   parseCellInput,
-  readWorkbook,
-  sqlFromWorkbook,
+  readWorkbookTables,
+  sqlFromTables,
   tableFromCsv,
   tablesFromJson,
-  tablesFromWorkbook,
+  SQL_SHEET,
   toCsv,
   toMarkdownTable,
   toTabSeparated,
@@ -75,11 +75,11 @@ class ExcelEditorProvider implements vscode.CustomReadonlyEditorProvider<ExcelDo
     } else if (extension(uri) === ".json") {
       tables = tablesFromJson(name, await fs.readFile(uri.fsPath, "utf8"));
     } else {
-      const workbook = await readWorkbook(uri.fsPath);
-      tables = tablesFromWorkbook(workbook);
-      const sheets = new Map(tables.map((table) => [table.name, table]));
+      const allTables = await readWorkbookTables(uri.fsPath);
+      tables = allTables.filter((table) => table.name !== SQL_SHEET);
+      const sheets = new Map(allTables.map((table) => [table.name, table]));
       const restored = new Set<string>();
-      for (const item of sqlFromWorkbook(workbook)) {
+      for (const item of sqlFromTables(allTables)) {
         const data = sheets.get(item.table);
         if (!data || restored.has(item.table)) continue;
         restored.add(item.table);
