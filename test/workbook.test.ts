@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import {
   createRangeWorkbook,
   createTable,
@@ -178,6 +179,54 @@ test("reads worksheets from an Excel workbook fixture", async () => {
     ["Product", "Units", "Revenue"],
     ["Notebook", 12, 36.5],
     ["Pen", 30, 15],
+  ]);
+});
+
+test("imports cell values even when a worksheet embeds a chart", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "rdv-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "chart.xlsx");
+  const workbook = createRangeWorkbook("Sales", [["Product", "Units"]]);
+  const sheet = workbook.getWorksheet("Sales")!;
+  sheet.getCell("B2").value = { formula: "TRUE()", result: true };
+  sheet.getCell("C2").value = { formula: "1/0", result: { error: "#DIV/0!" } };
+  const archive = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+  const sheetPath = "xl/worksheets/sheet1.xml";
+  const xml = await archive.file(sheetPath)!.async("string");
+  archive.file(
+    sheetPath,
+    xml.replace("</worksheet>", '<drawing r:id="rId1"/></worksheet>'),
+  );
+  const rels =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const relationship = (type: string, target: string) =>
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rels}/${type}" Target="${target}"/></Relationships>`;
+  archive.file(
+    "xl/worksheets/_rels/sheet1.xml.rels",
+    relationship("drawing", "../drawings/drawing1.xml"),
+  );
+  archive.file(
+    "xl/drawings/drawing1.xml",
+    `<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:r="${rels}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><oneCellAnchor><from><col>3</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from><ext cx="1000000" cy="1000000"/><graphicFrame><nvGraphicFramePr><cNvPr id="1" name="Chart 1"/><cNvGraphicFramePr/></nvGraphicFramePr><xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic></graphicFrame><clientData/></oneCellAnchor></wsDr>`,
+  );
+  archive.file(
+    "xl/drawings/_rels/drawing1.xml.rels",
+    relationship("chart", "../charts/chart1.xml"),
+  );
+  archive.file(
+    "xl/charts/chart1.xml",
+    '<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart"><chart><plotArea/></chart></chartSpace>',
+  );
+  await fs.promises.writeFile(
+    file,
+    await archive.generateAsync({ type: "nodebuffer" }),
+  );
+
+  assert.deepEqual(tablesFromWorkbook(await readWorkbook(file)), [
+    createTable("Sales", [
+      ["Product", "Units", null],
+      [null, true, "#DIV/0!"],
+    ]),
   ]);
 });
 

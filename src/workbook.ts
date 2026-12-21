@@ -1,5 +1,7 @@
 import * as fs from "node:fs/promises";
+import { Readable } from "node:stream";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 
 export type CellValue = string | number | boolean | null;
 
@@ -52,20 +54,30 @@ export function createTable(name: string, rows: CellValue[][]): Table {
 export async function readWorkbook(
   filePath: string,
 ): Promise<ExcelJS.Workbook> {
-  const handle = await fs.open(filePath, "r");
-  const signature = Buffer.alloc(4);
-  try {
-    await handle.read(signature, 0, 4, 0);
-  } finally {
-    await handle.close();
-  }
-  if (!signature.equals(Buffer.from("PK\x03\x04", "latin1")))
+  const contents = await fs.readFile(filePath);
+  if (!contents.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1")))
     throw new Error(
       `${filePath} is not an Excel workbook: .xlsx files are ZIP archives but this file is not.`,
     );
+
+  // ignoreNodes skips worksheet references, but ExcelJS still parses drawing parts.
+  const archive = await JSZip.loadAsync(contents);
+  const drawingParts = Object.keys(archive.files).filter((name) =>
+    /^xl\/drawings\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels)$/.test(name),
+  );
+  for (const name of drawingParts) archive.remove(name);
+  const data = drawingParts.length
+    ? await archive.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+      })
+    : contents;
+
   const workbook = new ExcelJS.Workbook();
   // ExcelJS cannot resolve absolute table relationships; only cell values are used.
-  await workbook.xlsx.readFile(filePath, { ignoreNodes: ["tableParts"] });
+  await workbook.xlsx.read(Readable.from([data]), {
+    ignoreNodes: ["tableParts", "drawing"],
+  });
   return workbook;
 }
 
